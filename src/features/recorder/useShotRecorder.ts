@@ -11,13 +11,9 @@ import {
   CAPTURE_BUDGET_MS,
   LIVE_JPEG_QUALITY,
   captureWithin,
-  detectionFrameMessage,
-  frameFits,
-  imageFrameMessage,
   nextCaptureDelay,
   readLiveFrame,
 } from '../../training/liveFrame';
-import { useViewerSocket } from '../../training/useViewerSocket';
 import { useApp } from '../../state/AppContext';
 
 export interface LiveBoard {
@@ -69,8 +65,6 @@ export function useShotRecorder(options: {
   const stoppingRef = useRef(false);
   const phaseRef = useRef(phase);
   const onSavedRef = useRef(options.onSaved);
-  const viewer = useViewerSocket(phase === 'recording');
-  const viewerShot = useRef(0);
   phaseRef.current = phase;
 
   modeRef.current = options.mode;
@@ -143,15 +137,6 @@ export function useShotRecorder(options: {
       return;
     }
     const jpeg = base64;
-    const frameShot = (viewerShot.current += 1);
-    const socket = viewer.socketRef.current;
-    if (socket && socket.readyState === WebSocket.OPEN && frameFits(jpeg)) {
-      try {
-        socket.send(JSON.stringify(imageFrameMessage(frameShot, jpeg)));
-      } catch {
-        // The next still is the next picture on the laptop.
-      }
-    }
     const timestampMs = Date.now() - startedRef.current;
     setTimeout(() => {
       if (stoppingRef.current || phaseRef.current !== 'recording') return;
@@ -165,13 +150,6 @@ export function useShotRecorder(options: {
       }
       missedCaptures.current = 0;
       detectorRef.current?.pushFrame?.(reading.decoded);
-      const current = viewer.socketRef.current;
-      if (!current || current.readyState !== WebSocket.OPEN) return;
-      try {
-        current.send(JSON.stringify(detectionFrameMessage(frameShot, reading.width, reading.height, reading.ball)));
-      } catch {
-        // The picture is already on the laptop.
-      }
     }, 0);
   }
 
@@ -205,7 +183,6 @@ export function useShotRecorder(options: {
     startedRef.current = startedAt;
     sessionRef.current = sessionId;
     missedCaptures.current = 0;
-    viewerShot.current = 0;
     const initial = initialMode(mode, startedAt);
     stateRef.current = initial;
     setSnapshot(initial);

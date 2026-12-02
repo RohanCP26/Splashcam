@@ -8,12 +8,28 @@ export interface CameraHandle {
   startRecording: () => Promise<{ uri: string } | undefined>;
   stopRecording: () => void;
   captureFrame: (options?: { quality?: number }) => Promise<string | null>;
+  availability: () => Phase;
+}
+
+export interface PreviewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 type Phase = 'probe' | 'live' | 'sim';
 
-export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatus?: boolean; stills?: boolean }>(
-  function CameraStage({ active, showStatus = true, stills = false }, ref) {
+export const CameraStage = forwardRef<
+  CameraHandle,
+  {
+    active: boolean;
+    showStatus?: boolean;
+    stills?: boolean;
+    mirror?: boolean;
+    previewBox?: PreviewBox | null;
+  }
+>(function CameraStage({ active, showStatus = true, stills = false, mirror = false, previewBox = null }, ref) {
   const cameraRef = useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>('probe');
@@ -87,6 +103,9 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
         return null;
       }
     },
+    availability() {
+      return phase;
+    },
   }));
 
   if (!active || phase !== 'live') {
@@ -104,11 +123,24 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
     );
   }
 
+  const fitted =
+    previewBox && previewBox.width > 0 && previewBox.height > 0
+      ? {
+          position: 'absolute' as const,
+          left: previewBox.x,
+          top: previewBox.y,
+          width: previewBox.width,
+          height: previewBox.height,
+          backgroundColor: '#090B0D',
+        }
+      : styles.fill;
+
   return (
       <CameraView
       ref={cameraRef}
-      style={styles.fill}
+      style={fitted}
       facing="front"
+      mirror={mirror}
       mode={stills ? 'picture' : 'video'}
       animateShutter={false}
       pictureSize={stills ? pictureSize : undefined}

@@ -1,46 +1,68 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle } from 'react-native-svg';
 import { CameraStage, type CameraHandle } from '../components/CameraStage';
-import { useTrainingLink } from '../training/useTrainingLink';
 import { useApp } from '../state/AppContext';
 import { colors } from '../theme';
+import { ballOutlinePosition, letterboxContain, type ViewSize } from '../training/ballOutline';
+import { useTrainingCamera } from '../training/useTrainingCamera';
 
 export function TrainingScreen() {
   const insets = useSafeAreaInsets();
   const { setTrainingMode } = useApp();
   const cameraRef = useRef<CameraHandle>(null);
-  const link = useTrainingLink(cameraRef, true);
-  const confidence = link.confidence == null ? 'No ball' : `${Math.round(link.confidence * 100)}%`;
+  const sighting = useTrainingCamera(cameraRef, true);
+  const [view, setView] = useState<ViewSize>({ width: 0, height: 0 });
+  const frame = sighting.cameraMissing ? null : sighting.frame;
+  const ball = sighting.cameraMissing ? null : sighting.ball;
+  const previewBox = frame ? letterboxContain(frame, view) : null;
+  const outline = ballOutlinePosition(frame, view, ball);
+  const confidence = sighting.cameraMissing
+    ? 'No camera'
+    : sighting.confidence == null
+      ? 'No ball'
+      : `${Math.round(sighting.confidence * 100)}%`;
 
   return (
-    <View style={styles.root}>
-      <CameraStage ref={cameraRef} active stills showStatus={false} />
+    <View
+      style={styles.root}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setView((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }}
+    >
+      <CameraStage ref={cameraRef} active stills mirror showStatus={false} previewBox={previewBox} />
+      {outline && view.width > 0 ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Svg width={view.width} height={view.height}>
+            <Circle
+              cx={outline.cx}
+              cy={outline.cy}
+              r={outline.radius}
+              stroke={colors.make}
+              strokeWidth={3}
+              fill="none"
+            />
+          </Svg>
+        </View>
+      ) : null}
       <View style={[styles.top, { paddingTop: insets.top + 12 }]} pointerEvents="box-none">
         <Text style={styles.exit} onPress={() => setTrainingMode(false)}>
           Exit
         </Text>
-        <Text style={[styles.status, link.link !== 'live' && styles.statusWait]}>{statusLabel(link.link)}</Text>
+        <Text style={styles.status}>Training</Text>
       </View>
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 20 }]} pointerEvents="none">
         <Text style={styles.confidence}>{confidence}</Text>
-        <Text style={styles.url}>{link.viewerUrl}</Text>
         <Text style={styles.hint}>
-          {link.cameraMissing
-            ? 'This device has no front camera, so the laptop cannot see a picture.'
-            : link.localOnly
-              ? 'Keep the phone and laptop on the same Wi-Fi, then start the app on the laptop with npm start.'
-              : 'Google Chrome on the laptop shows this live camera and a green outline around the ball. Recording on the home screen sends the same picture.'}
+          {sighting.cameraMissing
+            ? 'This phone has no front camera, so the outline stays off.'
+            : 'Training mode draws a green outline around the black and grey ball on this camera, with the detection confidence.'}
         </Text>
       </View>
     </View>
   );
-}
-
-function statusLabel(link: 'connecting' | 'live' | 'offline'): string {
-  if (link === 'live') return 'Live on laptop';
-  if (link === 'connecting') return 'Finding laptop…';
-  return 'Laptop offline';
 }
 
 const styles = StyleSheet.create({
@@ -63,16 +85,13 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   status: {
-    color: '#3DDC97',
+    color: colors.make,
     fontWeight: '800',
     backgroundColor: 'rgba(0,0,0,0.55)',
     overflow: 'hidden',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
-  },
-  statusWait: {
-    color: '#F5C16C',
   },
   bottom: {
     position: 'absolute',
@@ -82,12 +101,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   confidence: {
-    color: '#3DDC97',
+    color: colors.make,
     fontSize: 28,
-    fontWeight: '800',
-  },
-  url: {
-    color: colors.text,
     fontWeight: '800',
   },
   hint: {
