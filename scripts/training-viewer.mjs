@@ -4,6 +4,36 @@ import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { findDarkBall, IPHONE_CAMERA_NAME, pickContinuityCamera } from './continuity-camera.mjs';
 
+export const MAX_VIEWER_MESSAGE_CHARS = 16_000_000;
+
+export function mergeViewerFrame(previous, message) {
+  if (!previous) return message;
+  const image = typeof message?.image === 'string' && message.image.length > 0 ? message.image : previous.image;
+  return { ...previous, ...message, image };
+}
+
+export function viewerFramePlan(previous, message) {
+  const image = typeof message?.image === 'string' && message.image.length > 0 ? message.image : '';
+  const shot = message && message.shot != null ? message.shot : (previous?.shot ?? null);
+  if (!image) {
+    return {
+      action: 'overlay',
+      message: mergeViewerFrame(previous?.message ?? null, message),
+      image: previous?.image ?? '',
+      shot: previous?.shot ?? shot,
+    };
+  }
+  if (previous && previous.image === image && shot != null && previous.shot === shot) {
+    return {
+      action: 'overlay',
+      message: mergeViewerFrame(previous.message, message),
+      image,
+      shot,
+    };
+  }
+  return { action: 'replace', message, image, shot };
+}
+
 const PAGE = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -39,7 +69,7 @@ const PAGE = `<!DOCTYPE html>
     </div>
     <div>
       <div id="percent">—</div>
-      <span id="caption">Looking for Rohans Iphone 17</span>
+      <span id="caption">Waiting for the iPhone camera</span>
     </div>
   </header>
   <div id="frame">
@@ -57,16 +87,18 @@ const PAGE = `<!DOCTYPE html>
     const canvas = document.getElementById('overlay');
     const pickContinuityCamera = ${pickContinuityCamera.toString()};
     const findDarkBall = ${findDarkBall.toString()};
+    const mergeViewerFrame = ${mergeViewerFrame.toString()};
+    const viewerFramePlan = ${viewerFramePlan.toString()};
     const IPHONE_CAMERA_NAME = ${JSON.stringify(IPHONE_CAMERA_NAME)};
+    let viewState = null;
+    let loadToken = 0;
     let usingMacCamera = false;
     let macStream = null;
     let sampleTimer = null;
     const live = document.getElementById('live');
     const ctx = canvas.getContext('2d');
     let pending = null;
-    let painting = false;
     let lastMessage = null;
-    let shownShot = null;
     let socket;
     let liveTimer = null;
 
@@ -96,7 +128,7 @@ const PAGE = `<!DOCTYPE html>
       canvas.style.height = box.bounds.height + 'px';
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const ball = message.ball;
-      const sourceWidth = message.width || video.naturalWidth;
+      const sourceWidth = message.width || (usingMacCamera ? mac.videoWidth : video.naturalWidth);
       if (!ball || !(sourceWidth > 0)) {
         if (video.getAttribute('src')) {
           percent.textContent = '—';
@@ -120,50 +152,60 @@ const PAGE = `<!DOCTYPE html>
       caption.textContent = 'Ball detected';
     }
 
+    function releaseMacCamera() {
+      usingMacCamera = false;
+      mac.classList.remove('on');
+      video.classList.remove('held');
+      if (sampleTimer) {
+        clearInterval(sampleTimer);
+        sampleTimer = null;
+      }
+      if (macStream) {
+        macStream.getTracks().forEach((track) => track.stop());
+        macStream = null;
+      }
+    }
+
     function showFrame(message) {
-      return new Promise((resolve) => {
-        if (usingMacCamera) {
-          resolve();
-          return;
-        }
-        markLive();
-        lastMessage = message;
-        const sameShot = message.shot != null && message.shot === shownShot && video.getAttribute('src');
-        if (!message.image || sameShot) {
-          drawCircle(message);
-          resolve();
-          return;
-        }
-        shownShot = message.shot == null ? shownShot : message.shot;
-        video.onload = () => {
-          drawCircle(lastMessage ?? message);
-          resolve();
-        };
-        video.onerror = () => resolve();
-        video.src = 'data:image/jpeg;base64,' + message.image;
-      });
+      markLive();
+      const plan = viewerFramePlan(viewState, message);
+      viewState = plan;
+      lastMessage = plan.message;
+      if (plan.action !== 'replace') {
+        const picture = usingMacCamera ? mac : video;
+        if (picture.videoWidth || picture.naturalWidth || video.getAttribute('src')) drawCircle(lastMessage);
+        return;
+      }
+      // A newer jpeg replaces the picture even when an older load is still in flight.
+      releaseMacCamera();
+      const token = ++loadToken;
+      const loader = new Image();
+      loader.onload = () => {
+        if (token !== loadToken) return;
+        video.src = loader.src;
+        drawCircle(lastMessage);
+      };
+      loader.onerror = () => {};
+      loader.src = 'data:image/jpeg;base64,' + plan.image;
     }
 
     window.addEventListener('resize', () => {
       if (lastMessage) drawCircle(lastMessage);
     });
 
-    async function paint() {
-      if (painting) return;
-      painting = true;
-      while (pending) {
-        const message = pending;
-        pending = null;
-        await showFrame(message);
-      }
-      painting = false;
+    function paint() {
+      const message = pending;
+      if (!message) return;
+      pending = null;
+      showFrame(message);
+      if (pending) paint();
     }
 
     function connect() {
       const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
       socket = new WebSocket(protocol + location.host + '/live?role=viewer');
       socket.onopen = () => {
-        if (!usingMacCamera && percent.textContent === '—' && caption.textContent.indexOf(IPHONE_CAMERA_NAME) === 0) {
+        if (!usingMacCamera && percent.textContent === '—' && caption.textContent === 'Waiting for the iPhone camera') {
           caption.textContent = 'Waiting for a frame';
         }
       };
@@ -273,12 +315,12 @@ const PAGE = `<!DOCTYPE html>
     }
 
     cameras.addEventListener('change', () => void useIphoneCamera(cameras.value));
-    void useIphoneCamera();
   </script>
 </body>
 </html>`;
 
 export async function startTrainingViewer(options = {}) {
+  const maxMessageChars = options.maxMessageChars ?? MAX_VIEWER_MESSAGE_CHARS;
   const openBrowser = options.openBrowser ?? (options.launchBrowser ? openOnLaptop : () => {});
   let opened = false;
   let latest = null;
@@ -314,7 +356,7 @@ export async function startTrainingViewer(options = {}) {
     }
     socket.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
-      if (text.length > 8_000_000) return;
+      if (text.length > maxMessageChars) return;
       let message;
       try {
         message = JSON.parse(text);
@@ -401,7 +443,7 @@ if (launchedDirectly) {
   startTrainingViewer({ port, launchBrowser: true, openOnListen: true })
     .then((viewer) => {
       console.log(`Training viewer ready at ${viewer.url}`);
-      console.log('Google Chrome opens that page and uses Rohans Iphone 17 through the Mac camera.');
+      console.log('Google Chrome opens that page. The iPhone camera shows up there while training mode or a recording is on.');
     })
     .catch((error) => {
       console.error(error instanceof Error ? error.message : error);

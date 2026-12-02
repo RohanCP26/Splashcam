@@ -7,7 +7,17 @@ import { buildShot, recomputeSession } from '../../domain/shots';
 import type { GameMode, HeadToHeadSide, Shot, ShotResult } from '../../domain/types';
 import { createShotDetector } from '../../detection/createShotDetector';
 import type { ShotDetector, ShotLook } from '../../detection/ShotDetector';
-import { decodeJpegBase64 } from '../../vision/decodeFrame';
+import {
+  CAPTURE_BUDGET_MS,
+  LIVE_JPEG_QUALITY,
+  captureWithin,
+  detectionFrameMessage,
+  frameFits,
+  imageFrameMessage,
+  nextCaptureDelay,
+  readLiveFrame,
+} from '../../training/liveFrame';
+import { useViewerSocket } from '../../training/useViewerSocket';
 import { useApp } from '../../state/AppContext';
 
 export interface LiveBoard {
@@ -59,6 +69,8 @@ export function useShotRecorder(options: {
   const stoppingRef = useRef(false);
   const phaseRef = useRef(phase);
   const onSavedRef = useRef(options.onSaved);
+  const viewer = useViewerSocket(phase === 'recording');
+  const viewerShot = useRef(0);
   phaseRef.current = phase;
 
   modeRef.current = options.mode;
@@ -89,37 +101,78 @@ export function useShotRecorder(options: {
     setSnapshot(next);
   }
 
-  function scheduleFrame() {
+  function scheduleFrame(delay = 80) {
     if (frameTimer.current) clearTimeout(frameTimer.current);
-    frameTimer.current = setTimeout(() => void captureOnce(), 180);
+    frameTimer.current = setTimeout(() => void captureOnce(), delay);
   }
 
   async function captureOnce() {
     if (stoppingRef.current || phaseRef.current !== 'recording') return;
     if (capturing.current) {
-      scheduleFrame();
+      scheduleFrame(80);
       return;
     }
     capturing.current = true;
+    const status = { timedOut: false };
+    const startedAt = Date.now();
+    const pending = captureWithin(
+      Promise.resolve(cameraRef.current?.captureFrame({ quality: LIVE_JPEG_QUALITY }) ?? null),
+      CAPTURE_BUDGET_MS,
+      status,
+    );
+    let base64: string | null = null;
     try {
-      const base64 = await cameraRef.current?.captureFrame();
-      if (stoppingRef.current || phaseRef.current !== 'recording') return;
-      const frame = base64 ? decodeJpegBase64(base64, Date.now() - startedRef.current) : null;
-      if (!frame) {
+      base64 = await pending.result;
+    } catch {
+      base64 = null;
+    }
+    pending.finished.finally(() => {
+      capturing.current = false;
+    });
+    if (stoppingRef.current || phaseRef.current !== 'recording') return;
+    const elapsed = Date.now() - startedAt;
+    // The next still is queued before detection so a slow decode does not hold the camera.
+    scheduleFrame(base64 ? nextCaptureDelay(elapsed) : 120);
+    if (!base64) {
+      if (!status.timedOut) {
         missedCaptures.current += 1;
         if (missedCaptures.current >= 3) {
           setBoard((prev) => ({ ...prev, cameraNeeded: true, searching: false, liveFeet: null }));
         }
-      } else {
-        missedCaptures.current = 0;
-        detectorRef.current?.pushFrame?.(frame);
       }
-    } catch {
-      missedCaptures.current += 1;
-    } finally {
-      capturing.current = false;
-      if (!stoppingRef.current && phaseRef.current === 'recording') scheduleFrame();
+      return;
     }
+    const jpeg = base64;
+    const frameShot = (viewerShot.current += 1);
+    const socket = viewer.socketRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN && frameFits(jpeg)) {
+      try {
+        socket.send(JSON.stringify(imageFrameMessage(frameShot, jpeg)));
+      } catch {
+        // The next still is the next picture on the laptop.
+      }
+    }
+    const timestampMs = Date.now() - startedRef.current;
+    setTimeout(() => {
+      if (stoppingRef.current || phaseRef.current !== 'recording') return;
+      const reading = readLiveFrame(jpeg, timestampMs);
+      if (!reading.decoded) {
+        missedCaptures.current += 1;
+        if (missedCaptures.current >= 3) {
+          setBoard((prev) => ({ ...prev, cameraNeeded: true, searching: false, liveFeet: null }));
+        }
+        return;
+      }
+      missedCaptures.current = 0;
+      detectorRef.current?.pushFrame?.(reading.decoded);
+      const current = viewer.socketRef.current;
+      if (!current || current.readyState !== WebSocket.OPEN) return;
+      try {
+        current.send(JSON.stringify(detectionFrameMessage(frameShot, reading.width, reading.height, reading.ball)));
+      } catch {
+        // The picture is already on the laptop.
+      }
+    }, 0);
   }
 
   async function start() {
@@ -152,6 +205,7 @@ export function useShotRecorder(options: {
     startedRef.current = startedAt;
     sessionRef.current = sessionId;
     missedCaptures.current = 0;
+    viewerShot.current = 0;
     const initial = initialMode(mode, startedAt);
     stateRef.current = initial;
     setSnapshot(initial);
