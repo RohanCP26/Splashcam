@@ -5,7 +5,7 @@ import { findBall } from '../vision/ballTracker';
 import { decodeJpegBase64 } from '../vision/decodeFrame';
 import { trainingViewerHost, trainingViewerHttpUrl, trainingViewerSocketUrl } from './viewerHost';
 
-export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, active: boolean) {
+export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, active: boolean, capture = true) {
   const host = trainingViewerHost([
     expoDebuggerHost(),
     Constants.expoConfig?.hostUri,
@@ -102,14 +102,14 @@ export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, activ
     };
 
     connect();
-    loopTimer = setTimeout(() => void tick(), 400);
+    if (capture) loopTimer = setTimeout(() => void tick(), 400);
     return () => {
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (loopTimer) clearTimeout(loopTimer);
       socket?.close();
     };
-  }, [active, cameraRef, host]);
+  }, [active, cameraRef, capture, host]);
 
   return { link, confidence, cameraMissing, viewerUrl, localOnly };
 }

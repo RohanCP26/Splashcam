@@ -10,12 +10,12 @@ export function TrainingScreen() {
   const insets = useSafeAreaInsets();
   const { setTrainingMode } = useApp();
   const cameraRef = useRef<CameraHandle>(null);
-  const link = useTrainingLink(cameraRef, true);
+  const link = useTrainingLink(cameraRef, true, false);
   const confidence = link.confidence == null ? 'No ball' : `${Math.round(link.confidence * 100)}%`;
 
   return (
     <View style={styles.root}>
-      <CameraStage ref={cameraRef} active stills showStatus={false} />
+      <CameraStage ref={cameraRef} active={false} showStatus={false} />
       <View style={[styles.top, { paddingTop: insets.top + 12 }]} pointerEvents="box-none">
         <Text style={styles.exit} onPress={() => setTrainingMode(false)}>
           Exit
@@ -26,11 +26,7 @@ export function TrainingScreen() {
         <Text style={styles.confidence}>{confidence}</Text>
         <Text style={styles.url}>{link.viewerUrl}</Text>
         <Text style={styles.hint}>
-          {link.cameraMissing
-            ? 'This device has no front camera, so the laptop cannot see a picture.'
-            : link.localOnly
-              ? 'Keep the phone and laptop on the same Wi-Fi, then start the app on the laptop with npm start.'
-              : 'Google Chrome on the laptop shows this live camera and a green outline around the ball.'}
+          Chrome on the Mac uses Rohans Iphone 17 as its camera. Keep the iPhone near the Mac, on the same Apple ID, and leave this app's camera closed.
         </Text>
       </View>
     </View>
@@ -38,9 +34,9 @@ export function TrainingScreen() {
 }
 
 function statusLabel(link: 'connecting' | 'live' | 'offline'): string {
-  if (link === 'live') return 'Live on laptop';
-  if (link === 'connecting') return 'Finding laptop…';
-  return 'Laptop offline';
+  if (link === 'live') return 'Chrome ready';
+  if (link === 'connecting') return 'Finding Chrome…';
+  return 'Start npm start on the Mac';
 }
 
 const styles = StyleSheet.create({

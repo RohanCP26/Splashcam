@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { findDarkBall, IPHONE_CAMERA_NAME, pickContinuityCamera } from './continuity-camera.mjs';
 
 const PAGE = `<!DOCTYPE html>
 <html lang="en">
@@ -17,7 +18,12 @@ const PAGE = `<!DOCTYPE html>
     #percent { font-size: 56px; line-height: 0.9; font-weight: 800; color: #3ddc97; }
     #caption { display: block; margin-top: 4px; color: #a88858; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; }
     #frame { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #111; }
-    #video { width: 100%; height: 100%; object-fit: contain; background: #111; }
+    #cameras { display: none; margin-top: 8px; max-width: 320px; background: #1b1814; color: #f6f3ec; border: 1px solid #3a3328; border-radius: 8px; padding: 6px 8px; }
+    #video, #mac-camera { width: 100%; height: 100%; object-fit: contain; background: #111; }
+    #video:not([src]) { display: none; }
+    #mac-camera { display: none; }
+    #mac-camera.on { display: block; }
+    #video.held { display: none; }
     #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
     #live { display: none; align-items: center; gap: 8px; margin-top: 8px; color: #3ddc97; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; }
     #live.on { display: flex; }
@@ -29,13 +35,15 @@ const PAGE = `<!DOCTYPE html>
     <div>
       <h1>SPLASHCAM TRAINING</h1>
       <div id="live"><span id="dot"></span>LIVE IPHONE</div>
+      <select id="cameras" aria-label="Mac cameras"></select>
     </div>
     <div>
       <div id="percent">—</div>
-      <span id="caption">Waiting for the iPhone camera</span>
+      <span id="caption">Looking for Rohans Iphone 17</span>
     </div>
   </header>
   <div id="frame">
+    <video id="mac-camera" autoplay playsinline muted></video>
     <img id="video" alt="Live iPhone camera" />
     <canvas id="overlay"></canvas>
   </div>
@@ -44,7 +52,15 @@ const PAGE = `<!DOCTYPE html>
     const caption = document.getElementById('caption');
     const frame = document.getElementById('frame');
     const video = document.getElementById('video');
+    const mac = document.getElementById('mac-camera');
+    const cameras = document.getElementById('cameras');
     const canvas = document.getElementById('overlay');
+    const pickContinuityCamera = ${pickContinuityCamera.toString()};
+    const findDarkBall = ${findDarkBall.toString()};
+    const IPHONE_CAMERA_NAME = ${JSON.stringify(IPHONE_CAMERA_NAME)};
+    let usingMacCamera = false;
+    let macStream = null;
+    let sampleTimer = null;
     const live = document.getElementById('live');
     const ctx = canvas.getContext('2d');
     let pending = null;
@@ -61,9 +77,10 @@ const PAGE = `<!DOCTYPE html>
     }
 
     function imageBox() {
+      const picture = usingMacCamera ? mac : video;
       const bounds = frame.getBoundingClientRect();
-      const naturalW = video.naturalWidth || (lastMessage && lastMessage.width) || 1;
-      const naturalH = video.naturalHeight || (lastMessage && lastMessage.height) || 1;
+      const naturalW = picture.videoWidth || picture.naturalWidth || (lastMessage && lastMessage.width) || 1;
+      const naturalH = picture.videoHeight || picture.naturalHeight || (lastMessage && lastMessage.height) || 1;
       const scale = Math.min(bounds.width / naturalW, bounds.height / naturalH);
       const width = naturalW * scale;
       const height = naturalH * scale;
@@ -105,6 +122,10 @@ const PAGE = `<!DOCTYPE html>
 
     function showFrame(message) {
       return new Promise((resolve) => {
+        if (usingMacCamera) {
+          resolve();
+          return;
+        }
         markLive();
         lastMessage = message;
         const sameShot = message.shot != null && message.shot === shownShot && video.getAttribute('src');
@@ -142,7 +163,9 @@ const PAGE = `<!DOCTYPE html>
       const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
       socket = new WebSocket(protocol + location.host + '/live?role=viewer');
       socket.onopen = () => {
-        if (percent.textContent === '—') caption.textContent = 'Waiting for a frame';
+        if (!usingMacCamera && percent.textContent === '—' && caption.textContent.indexOf(IPHONE_CAMERA_NAME) === 0) {
+          caption.textContent = 'Waiting for a frame';
+        }
       };
       socket.onmessage = (event) => {
         try {
@@ -161,6 +184,96 @@ const PAGE = `<!DOCTYPE html>
       };
     }
     connect();
+
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    function fillCameras(devices) {
+      const videos = devices.filter((device) => device.kind === 'videoinput' && device.deviceId);
+      cameras.replaceChildren();
+      for (const device of videos) {
+        const option = document.createElement('option');
+        option.value = device.deviceId;
+        option.textContent = device.label || 'Camera';
+        cameras.appendChild(option);
+      }
+      cameras.style.display = videos.length ? 'block' : 'none';
+    }
+
+    async function openMacCamera(deviceId) {
+      if (macStream) macStream.getTracks().forEach((track) => track.stop());
+      macStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      mac.srcObject = macStream;
+      await mac.play();
+      usingMacCamera = true;
+      mac.classList.add('on');
+      video.classList.add('held');
+      live.classList.add('on');
+      cameras.value = deviceId;
+      const track = macStream.getVideoTracks()[0];
+      caption.textContent = (track && track.label) || IPHONE_CAMERA_NAME;
+    }
+
+    function sampleMacFrame() {
+      if (!usingMacCamera || !mac.videoWidth) return;
+      const width = 360;
+      const height = Math.max(1, Math.round(mac.videoHeight * (width / mac.videoWidth)));
+      sampleCanvas.width = width;
+      sampleCanvas.height = height;
+      sampleCtx.drawImage(mac, 0, 0, width, height);
+      const pixels = sampleCtx.getImageData(0, 0, width, height);
+      const ball = findDarkBall(pixels.data, width, height);
+      lastMessage = { ball, width, height };
+      const track = macStream && macStream.getVideoTracks()[0];
+      const label = (track && track.label) || IPHONE_CAMERA_NAME;
+      if (ball) {
+        percent.textContent = Math.round(ball.confidence * 100) + '%';
+        caption.textContent = label;
+      } else {
+        percent.textContent = '—';
+        caption.textContent = label + ' · No ball in frame';
+      }
+      drawCircle(lastMessage);
+    }
+
+    async function useIphoneCamera(deviceId) {
+      caption.textContent = 'Looking for ' + IPHONE_CAMERA_NAME;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        caption.textContent = 'Chrome on this Mac cannot open a camera';
+        return;
+      }
+      try {
+        if (!deviceId) {
+          const warmup = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          warmup.getTracks().forEach((track) => track.stop());
+        }
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        fillCameras(devices);
+        const match = deviceId
+          ? devices.find((device) => device.deviceId === deviceId)
+          : pickContinuityCamera(devices, IPHONE_CAMERA_NAME);
+        if (!match) {
+          const names = devices.filter((device) => device.kind === 'videoinput').map((device) => device.label).filter(Boolean);
+          caption.textContent = names.length
+            ? IPHONE_CAMERA_NAME + ' is not in Chrome yet. Available: ' + names.join(', ')
+            : 'Keep ' + IPHONE_CAMERA_NAME + ' near this Mac and on the same Apple ID. Leave the Splashcam camera closed so the Mac can use it.';
+          return;
+        }
+        await openMacCamera(match.deviceId);
+        if (!sampleTimer) sampleTimer = setInterval(sampleMacFrame, 200);
+      } catch (error) {
+        const denied = error && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
+        caption.textContent = denied
+          ? 'Allow the camera in Chrome, then choose ' + IPHONE_CAMERA_NAME
+          : 'Keep ' + IPHONE_CAMERA_NAME + ' near this Mac and on the same Apple ID. Leave the Splashcam camera closed so the Mac can use it.';
+      }
+    }
+
+    cameras.addEventListener('change', () => void useIphoneCamera(cameras.value));
+    void useIphoneCamera();
   </script>
 </body>
 </html>`;
@@ -288,7 +401,7 @@ if (launchedDirectly) {
   startTrainingViewer({ port, launchBrowser: true, openOnListen: true })
     .then((viewer) => {
       console.log(`Training viewer ready at ${viewer.url}`);
-      console.log('Google Chrome opens that page. The iPhone camera shows up there when training mode is on.');
+      console.log('Google Chrome opens that page and uses Rohans Iphone 17 through the Mac camera.');
     })
     .catch((error) => {
       console.error(error instanceof Error ? error.message : error);
