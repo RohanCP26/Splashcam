@@ -2,14 +2,12 @@ import type { CameraFrame } from '../vision/distance';
 import { findBall } from '../vision/ballTracker';
 import { decodeJpegBase64 } from '../vision/decodeFrame';
 
-/** Small enough that an iPhone still stays under the viewer socket limit and comes back quickly. */
+/** Small stills come back quickly from takePictureAsync. */
 export const LIVE_JPEG_QUALITY = 0.15;
 /** A hung takePictureAsync must not freeze the next still. */
 export const CAPTURE_BUDGET_MS = 1200;
-/** Keep a short gap when the camera returns faster than the laptop can show. */
+/** Keep a short gap when the camera returns faster than the next still should start. */
 export const CAPTURE_GAP_MS = 50;
-/** Stay under the viewer limit so one oversized still is skipped instead of stalling the socket. */
-export const MAX_FRAME_CHARS = 6_000_000;
 
 export interface LiveBall {
   cx: number;
@@ -18,21 +16,9 @@ export interface LiveBall {
   confidence: number;
 }
 
-export function frameFits(image: string | null | undefined, limit = MAX_FRAME_CHARS): image is string {
-  return typeof image === 'string' && image.length > 0 && image.length <= limit;
-}
-
 export function nextCaptureDelay(elapsedMs: number, gapMs = CAPTURE_GAP_MS): number {
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return gapMs;
   return Math.max(0, gapMs - elapsedMs);
-}
-
-export function imageFrameMessage(shot: number, image: string) {
-  return { type: 'frame' as const, shot, image, width: 0, height: 0, ball: null };
-}
-
-export function detectionFrameMessage(shot: number, width: number, height: number, ball: LiveBall | null) {
-  return { type: 'frame' as const, shot, width, height, ball };
 }
 
 export function readLiveFrame(image: string, timestampMs: number): {

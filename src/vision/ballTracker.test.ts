@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { encode as encodeJpeg } from 'jpeg-js';
+import { encode as encodeJpeg } from '../vendor/jpeg-js';
 import { findBall } from './ballTracker';
 import { decodeJpegBase64 } from './decodeFrame';
 import { diameterPxForDistance, distanceFeetFromDiameter } from './distance';

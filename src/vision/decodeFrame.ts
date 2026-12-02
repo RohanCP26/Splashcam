@@ -1,8 +1,8 @@
-import { decode as decodeJpeg } from 'jpeg-js';
+import { decode as decodeJpeg } from '../vendor/jpeg-js';
 import type { CameraFrame } from './distance';
 import { decodeJpegEighth, jpegDimensions } from './jpegScale';
 
-/** Full-resolution jpeg-js decode stays under this size. Larger stills are sampled at 1/8. */
+/** Full-resolution decode stays under this size. Larger stills are sampled at 1/8. */
 export const DECODE_MAX_MEGAPIXELS = 0.5;
 
 export function decodeJpegBase64(base64: string, timestampMs: number, maxResolutionInMP = DECODE_MAX_MEGAPIXELS): CameraFrame | null {

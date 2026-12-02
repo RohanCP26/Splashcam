@@ -1,31 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { encode as encodeJpeg } from 'jpeg-js';
+import { encode as encodeJpeg } from '../vendor/jpeg-js';
 import { paintFrame } from '../vision/paintFrame';
-import {
-  MAX_FRAME_CHARS,
-  captureWithin,
-  frameFits,
-  imageFrameMessage,
-  nextCaptureDelay,
-  readLiveFrame,
-} from './liveFrame';
+import { captureWithin, nextCaptureDelay, readLiveFrame } from './liveFrame';
 
-test('live frames stay small enough to send', () => {
-  assert.equal(frameFits('abc'), true);
-  assert.equal(frameFits(''), false);
-  assert.equal(frameFits(null), false);
-  assert.equal(frameFits('x'.repeat(MAX_FRAME_CHARS + 1)), false);
+test('the next still waits out the capture gap', () => {
   assert.equal(nextCaptureDelay(10), 40);
   assert.equal(nextCaptureDelay(80), 0);
-  assert.deepEqual(imageFrameMessage(3, 'jpeg'), {
-    type: 'frame',
-    shot: 3,
-    image: 'jpeg',
-    width: 0,
-    height: 0,
-    ball: null,
-  });
+  assert.equal(nextCaptureDelay(-5), 50);
 });
 
 test('a hung capture lets the loop continue and still settles later', async () => {
