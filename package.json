@@ -42,7 +42,7 @@
     "web": "node scripts/dev.mjs --web",
     "viewer": "node scripts/training-viewer.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/domain/*.test.ts src/detection/*.test.ts src/vision/*.test.ts src/training/*.test.ts && node --test scripts/training-viewer.test.mjs"
+    "test": "tsx --test src/domain/*.test.ts src/detection/*.test.ts src/vision/*.test.ts src/training/*.test.ts && node --test scripts/training-viewer.test.mjs scripts/continuity-camera.test.mjs"
   },
   "private": true
 }

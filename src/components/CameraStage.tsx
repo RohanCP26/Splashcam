@@ -19,6 +19,9 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
   const [phase, setPhase] = useState<Phase>('probe');
   const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
   const sized = useRef(false);
+  const sizeSettled = useRef(!stills);
+  const sizeGate = useRef<Promise<void> | null>(null);
+  const releaseSize = useRef<(() => void) | null>(null);
   const recording = useRef<Promise<{ uri: string } | undefined> | null>(null);
 
   useEffect(() => {
@@ -44,6 +47,13 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
     };
   }, [active, permission?.granted, requestPermission]);
 
+  useEffect(() => {
+    if (!pictureSize) return;
+    sizeSettled.current = true;
+    releaseSize.current?.();
+    releaseSize.current = null;
+  }, [pictureSize]);
+
   useImperativeHandle(ref, () => ({
     async startRecording() {
       if (phase !== 'live' || !cameraRef.current || Platform.OS === 'web') return undefined;
@@ -62,6 +72,8 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
       }
     },
     async captureFrame(options) {
+      if (phase !== 'live' || !cameraRef.current) return null;
+      await waitForPictureSize();
       if (phase !== 'live' || !cameraRef.current) return null;
       try {
         const picture = await cameraRef.current.takePictureAsync({
@@ -98,19 +110,44 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
       mode={stills ? 'picture' : 'video'}
       pictureSize={stills ? pictureSize : undefined}
       onCameraReady={() => {
-        if (!stills || sized.current) return;
+        if (!stills || sized.current) {
+          settlePictureSize();
+          return;
+        }
         sized.current = true;
         void cameraRef.current
           ?.getAvailablePictureSizesAsync()
           .then((sizes) => {
             const picked = pickSmallPictureSize(sizes ?? []);
             if (picked) setPictureSize(picked);
+            else settlePictureSize();
           })
-          .catch(() => undefined);
+          .catch(() => settlePictureSize());
       }}
       onMountError={() => setPhase('sim')}
     />
   );
+
+  function waitForPictureSize() {
+    if (!stills || pictureSize || sizeSettled.current) return Promise.resolve();
+    if (!sizeGate.current) {
+      sizeGate.current = new Promise((resolve) => {
+        releaseSize.current = resolve;
+      });
+    }
+    return Promise.race([
+      sizeGate.current,
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ]).finally(() => {
+      sizeSettled.current = true;
+    });
+  }
+
+  function settlePictureSize() {
+    sizeSettled.current = true;
+    releaseSize.current?.();
+    releaseSize.current = null;
+  }
 });
 
 export function pickSmallPictureSize(sizes: string[]): string | undefined {

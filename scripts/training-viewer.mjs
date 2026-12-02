@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { findDarkBall, IPHONE_CAMERA_NAME, pickContinuityCamera } from './continuity-camera.mjs';
 
 const PAGE = `<!DOCTYPE html>
 <html lang="en">
@@ -16,92 +17,136 @@ const PAGE = `<!DOCTYPE html>
     h1 { margin: 0; font-size: 13px; letter-spacing: 0.18em; color: #c6a15a; font-weight: 800; }
     #percent { font-size: 56px; line-height: 0.9; font-weight: 800; color: #3ddc97; }
     #caption { display: block; margin-top: 4px; color: #a88858; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; }
-    #stage { flex: 1; min-height: 0; width: 100%; display: block; }
+    #frame { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #111; }
+    #cameras { display: none; margin-top: 8px; max-width: 320px; background: #1b1814; color: #f6f3ec; border: 1px solid #3a3328; border-radius: 8px; padding: 6px 8px; }
+    #video, #mac-camera { width: 100%; height: 100%; object-fit: contain; background: #111; }
+    #video:not([src]) { display: none; }
+    #mac-camera { display: none; }
+    #mac-camera.on { display: block; }
+    #video.held { display: none; }
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #live { display: none; align-items: center; gap: 8px; margin-top: 8px; color: #3ddc97; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; }
+    #live.on { display: flex; }
+    #dot { width: 8px; height: 8px; border-radius: 4px; background: #3ddc97; }
   </style>
 </head>
 <body>
   <header>
-    <h1>SPLASHCAM TRAINING</h1>
+    <div>
+      <h1>SPLASHCAM TRAINING</h1>
+      <div id="live"><span id="dot"></span>LIVE IPHONE</div>
+      <select id="cameras" aria-label="Mac cameras"></select>
+    </div>
     <div>
       <div id="percent">—</div>
-      <span id="caption">Waiting for the phone</span>
+      <span id="caption">Looking for Rohans Iphone 17</span>
     </div>
   </header>
-  <canvas id="stage"></canvas>
+  <div id="frame">
+    <video id="mac-camera" autoplay playsinline muted></video>
+    <img id="video" alt="Live iPhone camera" />
+    <canvas id="overlay"></canvas>
+  </div>
   <script>
     const percent = document.getElementById('percent');
     const caption = document.getElementById('caption');
-    const canvas = document.getElementById('stage');
+    const frame = document.getElementById('frame');
+    const video = document.getElementById('video');
+    const mac = document.getElementById('mac-camera');
+    const cameras = document.getElementById('cameras');
+    const canvas = document.getElementById('overlay');
+    const pickContinuityCamera = ${pickContinuityCamera.toString()};
+    const findDarkBall = ${findDarkBall.toString()};
+    const IPHONE_CAMERA_NAME = ${JSON.stringify(IPHONE_CAMERA_NAME)};
+    let usingMacCamera = false;
+    let macStream = null;
+    let sampleTimer = null;
+    const live = document.getElementById('live');
     const ctx = canvas.getContext('2d');
     let pending = null;
     let painting = false;
     let lastMessage = null;
-    let retries = 0;
+    let shownShot = null;
     let socket;
+    let liveTimer = null;
 
-    function resize() {
-      const ratio = window.devicePixelRatio || 1;
-      canvas.width = Math.max(1, canvas.clientWidth * ratio);
-      canvas.height = Math.max(1, canvas.clientHeight * ratio);
+    function markLive() {
+      live.classList.add('on');
+      if (liveTimer) clearTimeout(liveTimer);
+      liveTimer = setTimeout(() => live.classList.remove('on'), 1500);
     }
-    window.addEventListener('resize', () => {
-      if (!lastMessage) return;
-      pending = lastMessage;
-      void paint();
-    });
 
-    function drawFrame(message) {
+    function imageBox() {
+      const picture = usingMacCamera ? mac : video;
+      const bounds = frame.getBoundingClientRect();
+      const naturalW = picture.videoWidth || picture.naturalWidth || (lastMessage && lastMessage.width) || 1;
+      const naturalH = picture.videoHeight || picture.naturalHeight || (lastMessage && lastMessage.height) || 1;
+      const scale = Math.min(bounds.width / naturalW, bounds.height / naturalH);
+      const width = naturalW * scale;
+      const height = naturalH * scale;
+      return { bounds, left: (bounds.width - width) / 2, top: (bounds.height - height) / 2, width, height };
+    }
+
+    function drawCircle(message) {
+      const box = imageBox();
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, box.bounds.width * ratio);
+      canvas.height = Math.max(1, box.bounds.height * ratio);
+      canvas.style.width = box.bounds.width + 'px';
+      canvas.style.height = box.bounds.height + 'px';
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const ball = message.ball;
+      const sourceWidth = message.width || video.naturalWidth;
+      if (!ball || !(sourceWidth > 0)) {
+        if (video.getAttribute('src')) {
+          percent.textContent = '—';
+          caption.textContent = 'No ball in frame';
+        }
+        return;
+      }
+      const x = (box.left + ball.cx * box.width) * ratio;
+      const y = (box.top + ball.cy * box.height) * ratio;
+      const radius = Math.max(8 * ratio, ball.radiusPx * (box.width / sourceWidth) * ratio);
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = '#3DDC97';
+      ctx.lineWidth = Math.max(3, 4 * ratio);
+      ctx.stroke();
+      const score = Math.round(ball.confidence * 100);
+      ctx.font = '700 ' + Math.round(18 * ratio) + 'px sans-serif';
+      ctx.fillStyle = '#3DDC97';
+      ctx.fillText(score + '%', x + radius + 8, y);
+      percent.textContent = score + '%';
+      caption.textContent = 'Ball detected';
+    }
+
+    function showFrame(message) {
       return new Promise((resolve) => {
-        const image = new Image();
-        image.onload = () => {
-          resize();
-          if (canvas.clientWidth < 2 || canvas.clientHeight < 2) {
-            if (retries < 20) {
-              retries += 1;
-              setTimeout(() => {
-                pending = message;
-                void paint();
-              }, 50);
-            }
-            resolve();
-            return;
-          }
-          retries = 0;
-          lastMessage = message;
-          ctx.fillStyle = '#070605';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
-          const width = image.width * scale;
-          const height = image.height * scale;
-          const left = (canvas.width - width) / 2;
-          const top = (canvas.height - height) / 2;
-          ctx.drawImage(image, left, top, width, height);
-          const ball = message.ball;
-          if (ball && message.width > 0) {
-            const x = left + ball.cx * width;
-            const y = top + ball.cy * height;
-            const radius = Math.max(10, ball.radiusPx * (width / message.width));
-            ctx.beginPath();
-            ctx.arc(x, y, radius, 0, Math.PI * 2);
-            ctx.strokeStyle = '#3DDC97';
-            ctx.lineWidth = Math.max(3, 4 * (window.devicePixelRatio || 1));
-            ctx.stroke();
-            const score = Math.round(ball.confidence * 100);
-            ctx.font = '700 ' + Math.round(18 * (window.devicePixelRatio || 1)) + 'px sans-serif';
-            ctx.fillStyle = '#3DDC97';
-            ctx.fillText(score + '%', x + radius + 8, y);
-            percent.textContent = score + '%';
-            caption.textContent = 'Ball detected';
-          } else {
-            percent.textContent = '—';
-            caption.textContent = 'No ball in frame';
-          }
+        if (usingMacCamera) {
+          resolve();
+          return;
+        }
+        markLive();
+        lastMessage = message;
+        const sameShot = message.shot != null && message.shot === shownShot && video.getAttribute('src');
+        if (!message.image || sameShot) {
+          drawCircle(message);
+          resolve();
+          return;
+        }
+        shownShot = message.shot == null ? shownShot : message.shot;
+        video.onload = () => {
+          drawCircle(lastMessage ?? message);
           resolve();
         };
-        image.onerror = () => resolve();
-        image.src = 'data:image/jpeg;base64,' + message.image;
+        video.onerror = () => resolve();
+        video.src = 'data:image/jpeg;base64,' + message.image;
       });
     }
+
+    window.addEventListener('resize', () => {
+      if (lastMessage) drawCircle(lastMessage);
+    });
 
     async function paint() {
       if (painting) return;
@@ -109,7 +154,7 @@ const PAGE = `<!DOCTYPE html>
       while (pending) {
         const message = pending;
         pending = null;
-        await drawFrame(message);
+        await showFrame(message);
       }
       painting = false;
     }
@@ -118,12 +163,14 @@ const PAGE = `<!DOCTYPE html>
       const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
       socket = new WebSocket(protocol + location.host + '/live?role=viewer');
       socket.onopen = () => {
-        if (percent.textContent === '—') caption.textContent = 'Waiting for a frame';
+        if (!usingMacCamera && percent.textContent === '—' && caption.textContent.indexOf(IPHONE_CAMERA_NAME) === 0) {
+          caption.textContent = 'Waiting for a frame';
+        }
       };
       socket.onmessage = (event) => {
         try {
           const message = JSON.parse(event.data);
-          if (message && message.type === 'frame' && typeof message.image === 'string') {
+          if (message && message.type === 'frame' && (typeof message.image === 'string' || message.shot != null)) {
             pending = message;
             void paint();
           }
@@ -137,6 +184,96 @@ const PAGE = `<!DOCTYPE html>
       };
     }
     connect();
+
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    function fillCameras(devices) {
+      const videos = devices.filter((device) => device.kind === 'videoinput' && device.deviceId);
+      cameras.replaceChildren();
+      for (const device of videos) {
+        const option = document.createElement('option');
+        option.value = device.deviceId;
+        option.textContent = device.label || 'Camera';
+        cameras.appendChild(option);
+      }
+      cameras.style.display = videos.length ? 'block' : 'none';
+    }
+
+    async function openMacCamera(deviceId) {
+      if (macStream) macStream.getTracks().forEach((track) => track.stop());
+      macStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      mac.srcObject = macStream;
+      await mac.play();
+      usingMacCamera = true;
+      mac.classList.add('on');
+      video.classList.add('held');
+      live.classList.add('on');
+      cameras.value = deviceId;
+      const track = macStream.getVideoTracks()[0];
+      caption.textContent = (track && track.label) || IPHONE_CAMERA_NAME;
+    }
+
+    function sampleMacFrame() {
+      if (!usingMacCamera || !mac.videoWidth) return;
+      const width = 360;
+      const height = Math.max(1, Math.round(mac.videoHeight * (width / mac.videoWidth)));
+      sampleCanvas.width = width;
+      sampleCanvas.height = height;
+      sampleCtx.drawImage(mac, 0, 0, width, height);
+      const pixels = sampleCtx.getImageData(0, 0, width, height);
+      const ball = findDarkBall(pixels.data, width, height);
+      lastMessage = { ball, width, height };
+      const track = macStream && macStream.getVideoTracks()[0];
+      const label = (track && track.label) || IPHONE_CAMERA_NAME;
+      if (ball) {
+        percent.textContent = Math.round(ball.confidence * 100) + '%';
+        caption.textContent = label;
+      } else {
+        percent.textContent = '—';
+        caption.textContent = label + ' · No ball in frame';
+      }
+      drawCircle(lastMessage);
+    }
+
+    async function useIphoneCamera(deviceId) {
+      caption.textContent = 'Looking for ' + IPHONE_CAMERA_NAME;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        caption.textContent = 'Chrome on this Mac cannot open a camera';
+        return;
+      }
+      try {
+        if (!deviceId) {
+          const warmup = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          warmup.getTracks().forEach((track) => track.stop());
+        }
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        fillCameras(devices);
+        const match = deviceId
+          ? devices.find((device) => device.deviceId === deviceId)
+          : pickContinuityCamera(devices, IPHONE_CAMERA_NAME);
+        if (!match) {
+          const names = devices.filter((device) => device.kind === 'videoinput').map((device) => device.label).filter(Boolean);
+          caption.textContent = names.length
+            ? IPHONE_CAMERA_NAME + ' is not in Chrome yet. Available: ' + names.join(', ')
+            : 'Keep ' + IPHONE_CAMERA_NAME + ' near this Mac and on the same Apple ID. Leave the Splashcam camera closed so the Mac can use it.';
+          return;
+        }
+        await openMacCamera(match.deviceId);
+        if (!sampleTimer) sampleTimer = setInterval(sampleMacFrame, 200);
+      } catch (error) {
+        const denied = error && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
+        caption.textContent = denied
+          ? 'Allow the camera in Chrome, then choose ' + IPHONE_CAMERA_NAME
+          : 'Keep ' + IPHONE_CAMERA_NAME + ' near this Mac and on the same Apple ID. Leave the Splashcam camera closed so the Mac can use it.';
+      }
+    }
+
+    cameras.addEventListener('change', () => void useIphoneCamera(cameras.value));
+    void useIphoneCamera();
   </script>
 </body>
 </html>`;
@@ -184,8 +321,8 @@ export async function startTrainingViewer(options = {}) {
       } catch {
         return;
       }
-      if (!message || message.type !== 'frame' || typeof message.image !== 'string') return;
-      latest = text;
+      if (!message || message.type !== 'frame' || (typeof message.image !== 'string' && message.shot == null)) return;
+      latest = rememberFrame(latest, message, text);
       for (const viewer of viewers) {
         if (viewer.readyState === 1) viewer.send(text);
       }
@@ -199,6 +336,10 @@ export async function startTrainingViewer(options = {}) {
 
   const port = listenPort(server);
   const url = `http://localhost:${port}`;
+  if (options.openOnListen) {
+    opened = true;
+    openBrowser(url);
+  }
   return {
     port,
     url,
@@ -211,32 +352,56 @@ export async function startTrainingViewer(options = {}) {
   };
 }
 
+function rememberFrame(latest, message, text) {
+  if (typeof message.image === 'string' || !latest) return text;
+  try {
+    const previous = JSON.parse(latest);
+    if (typeof previous.image !== 'string') return text;
+    return JSON.stringify({ ...previous, ...message, image: previous.image });
+  } catch {
+    return text;
+  }
+}
+
 function listenPort(server) {
   const address = server.address();
   return typeof address === 'object' && address ? address.port : 8791;
 }
 
+export function browserCommand(url, platform = process.platform) {
+  if (platform === 'darwin') return { command: 'open', args: ['-a', 'Google Chrome', url] };
+  if (platform === 'win32') return { command: 'cmd', args: ['/c', 'start', 'chrome', url] };
+  return { command: 'google-chrome', args: ['--new-window', url] };
+}
+
+export function fallbackBrowserCommand(url, platform = process.platform) {
+  if (platform === 'darwin') return { command: 'open', args: [url] };
+  if (platform === 'win32') return { command: 'cmd', args: ['/c', 'start', '', url] };
+  return { command: 'xdg-open', args: [url] };
+}
+
 function openOnLaptop(url) {
   if (process.env.CI === '1' || process.env.TRAINING_VIEWER_NO_OPEN === '1') return;
-  const platform = process.platform;
-  if (platform === 'darwin') {
-    spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
-    return;
-  }
-  if (platform === 'win32') {
-    spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
-    return;
-  }
-  spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+  const primary = browserCommand(url);
+  const child = spawn(primary.command, primary.args, { stdio: 'ignore' });
+  child.on('error', () => openFallback(url));
+  child.on('exit', (code) => {
+    if (code !== 0) openFallback(url);
+  });
+}
+
+function openFallback(url) {
+  const fallback = fallbackBrowserCommand(url);
+  spawn(fallback.command, fallback.args, { detached: true, stdio: 'ignore' }).unref();
 }
 
 const launchedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (launchedDirectly) {
   const port = Number(process.env.TRAINING_VIEWER_PORT ?? 8791);
-  startTrainingViewer({ port, launchBrowser: true })
+  startTrainingViewer({ port, launchBrowser: true, openOnListen: true })
     .then((viewer) => {
       console.log(`Training viewer ready at ${viewer.url}`);
-      console.log('It opens in the laptop browser when the phone turns on training mode.');
+      console.log('Google Chrome opens that page and uses Rohans Iphone 17 through the Mac camera.');
     })
     .catch((error) => {
       console.error(error instanceof Error ? error.message : error);

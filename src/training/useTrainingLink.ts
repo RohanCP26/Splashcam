@@ -5,7 +5,7 @@ import { findBall } from '../vision/ballTracker';
 import { decodeJpegBase64 } from '../vision/decodeFrame';
 import { trainingViewerHost, trainingViewerHttpUrl, trainingViewerSocketUrl } from './viewerHost';
 
-export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, active: boolean) {
+export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, active: boolean, capture = true) {
   const host = trainingViewerHost([
     expoDebuggerHost(),
     Constants.expoConfig?.hostUri,
@@ -25,6 +25,7 @@ export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, activ
     let loopTimer: ReturnType<typeof setTimeout> | null = null;
     let capturing = false;
     let missedFrames = 0;
+    let shot = 0;
 
     const connect = () => {
       if (cancelled) return;
@@ -49,7 +50,7 @@ export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, activ
       if (!capturing && socket?.readyState === WebSocket.OPEN) {
         capturing = true;
         try {
-          const image = await cameraRef.current?.captureFrame({ quality: 0.45 });
+          const image = await cameraRef.current?.captureFrame({ quality: 0.28 });
           if (cancelled) return;
           if (!image) {
             missedFrames += 1;
@@ -57,25 +58,39 @@ export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, activ
           } else if (socket.readyState === WebSocket.OPEN) {
             missedFrames = 0;
             setCameraMissing(false);
-            const decoded = decodeJpegBase64(image, 0);
-            const sighting = decoded ? findBall(decoded) : null;
-            setConfidence(sighting ? sighting.confidence : null);
+            shot += 1;
+            const frameShot = shot;
             socket.send(
               JSON.stringify({
                 type: 'frame',
+                shot: frameShot,
                 image,
-                width: decoded?.width ?? 0,
-                height: decoded?.height ?? 0,
-                ball: sighting
-                  ? {
-                      cx: sighting.cx,
-                      cy: sighting.cy,
-                      radiusPx: sighting.radiusPx,
-                      confidence: Math.round(sighting.confidence * 100) / 100,
-                    }
-                  : null,
+                width: 0,
+                height: 0,
+                ball: null,
               }),
             );
+            let width = 0;
+            let height = 0;
+            let ball: { cx: number; cy: number; radiusPx: number; confidence: number } | null = null;
+            if (image.length < 1_800_000) {
+              const decoded = decodeJpegBase64(image, 0);
+              const sighting = decoded ? findBall(decoded) : null;
+              width = decoded?.width ?? 0;
+              height = decoded?.height ?? 0;
+              setConfidence(sighting ? sighting.confidence : null);
+              if (sighting) {
+                ball = {
+                  cx: sighting.cx,
+                  cy: sighting.cy,
+                  radiusPx: sighting.radiusPx,
+                  confidence: Math.round(sighting.confidence * 100) / 100,
+                };
+              }
+            }
+            if (!cancelled && socket.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: 'frame', shot: frameShot, width, height, ball }));
+            }
           }
         } catch {
           // The next tick tries the camera again.
@@ -87,14 +102,14 @@ export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, activ
     };
 
     connect();
-    loopTimer = setTimeout(() => void tick(), 400);
+    if (capture) loopTimer = setTimeout(() => void tick(), 400);
     return () => {
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (loopTimer) clearTimeout(loopTimer);
       socket?.close();
     };
-  }, [active, cameraRef, host]);
+  }, [active, cameraRef, capture, host]);
 
   return { link, confidence, cameraMissing, viewerUrl, localOnly };
 }
