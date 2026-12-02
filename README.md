@@ -1,6 +1,6 @@
 # Splashcam
 
-Beta mobile app for a phone mounted on a mini hoop. It records sessions, logs shots, builds a shot chart, and keeps a social showcase. The shot-detection model is not in the app yet.
+Beta mobile app for a phone mounted on a mini hoop. It tracks a black and grey ball, scores the distance, logs sessions, and keeps a social showcase.
 
 ## Run
 
@@ -14,9 +14,9 @@ npm run web
 
 ## Shot detector
 
-Recording talks only to `ShotDetector` (`src/detection/ShotDetector.ts`). `createShotDetector()` returns `MockShotDetector`, which emits simulated shots while the camera is recording. Replace that function with a trained model that implements the same interface. Callers should not change.
+Recording talks to `ShotDetector` (`src/detection/ShotDetector.ts`). `createShotDetector()` returns `VisionShotDetector`, which reads camera stills and finds the ball in `src/vision/ballTracker.ts` by luminance and roundness. Distance comes from how large the ball appears. A make released at 4 feet or closer scores 2. Farther makes score 3. Replace that function to swap the tracker. `MockShotDetector` stays for tests.
 
-The mock tags swishes, bank shots, and trick shots. Timed modes mark a make in the last two seconds as a buzzer-beater. Highlight clips store a release-to-net window at half speed and export a 1080×1920 card for TikTok, Reels, and Shorts.
+Timed modes mark a make in the last two seconds as a buzzer-beater. Highlight clips store a release-to-net window at half speed and export a 1080×1920 card for TikTok, Reels, and Shorts. The tracked session samples stills instead of a video file, because a recording blocks the stills the tracker needs.
 
 ## Data
 

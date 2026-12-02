@@ -7,17 +7,18 @@ import { colors } from '../theme';
 export interface CameraHandle {
   startRecording: () => Promise<{ uri: string } | undefined>;
   stopRecording: () => void;
+  captureFrame: () => Promise<string | null>;
 }
 
 type Phase = 'probe' | 'live' | 'sim';
 
-export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatus?: boolean }>(function CameraStage(
-  { active, showStatus = true },
-  ref,
-) {
+export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatus?: boolean; stills?: boolean }>(
+  function CameraStage({ active, showStatus = true, stills = false }, ref) {
   const cameraRef = useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>('probe');
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
+  const sized = useRef(false);
   const recording = useRef<Promise<{ uri: string } | undefined> | null>(null);
 
   useEffect(() => {
@@ -60,6 +61,15 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
         // Stopping when nothing is recording is safe to ignore.
       }
     },
+    async captureFrame() {
+      if (phase !== 'live' || !cameraRef.current) return null;
+      try {
+        const picture = await cameraRef.current.takePictureAsync({ base64: true, quality: 0.2 });
+        return picture?.base64 ?? null;
+      } catch {
+        return null;
+      }
+    },
   }));
 
   if (!active || phase !== 'live') {
@@ -82,11 +92,36 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
       ref={cameraRef}
       style={styles.fill}
       facing="front"
-      mode="video"
+      mode={stills ? 'picture' : 'video'}
+      pictureSize={stills ? pictureSize : undefined}
+      onCameraReady={() => {
+        if (!stills || sized.current) return;
+        sized.current = true;
+        void cameraRef.current
+          ?.getAvailablePictureSizesAsync()
+          .then((sizes) => {
+            const picked = pickSmallPictureSize(sizes ?? []);
+            if (picked) setPictureSize(picked);
+          })
+          .catch(() => undefined);
+      }}
       onMountError={() => setPhase('sim')}
     />
   );
 });
+
+export function pickSmallPictureSize(sizes: string[]): string | undefined {
+  let best: { size: string; width: number } | null = null;
+  for (const size of sizes) {
+    const match = /(\d+)\s*x\s*(\d+)/i.exec(size);
+    if (!match) continue;
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (width < 480 || height < 360) continue;
+    if (!best || width < best.width) best = { size, width };
+  }
+  return best?.size;
+}
 
 function CourtBackdrop() {
   return (
@@ -115,7 +150,7 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    bottom: 188,
+    top: 78,
     alignSelf: 'center',
     backgroundColor: 'rgba(0,0,0,0.55)',
     borderRadius: 999,

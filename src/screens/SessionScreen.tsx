@@ -25,9 +25,8 @@ export function SessionScreen() {
     <ScrollView style={styles.screen} contentContainerStyle={styles.body}>
       <Text style={styles.title}>{modeLabel(session.mode)}</Text>
       <Text style={styles.sub}>
-        {session.makes}/{session.attempts} · {pct}% · streak {session.longestStreak} · {formatElapsed(session.durationMs)}
+        {session.points} pts · {session.makes}/{session.attempts} · {pct}% · streak {session.longestStreak} · {formatElapsed(session.durationMs)}
       </Text>
-      {session.mode === 'three_point' ? <Text style={styles.sub}>{session.points} contest points</Text> : null}
       {session.mode === 'horse' ? <Text style={styles.sub}>{session.letters} letters</Text> : null}
       {session.headToHeadId ? (
         <Button
@@ -40,13 +39,14 @@ export function SessionScreen() {
         <Text style={styles.cardTitle}>Shot log</Text>
         <Text style={styles.help}>Tap a result to flip a mislabeled make or miss.</Text>
         {session.shots.length === 0 ? (
-          <Text style={styles.help}>No shots yet. The demo detector logs one about every three seconds while you record.</Text>
+          <Text style={styles.help}>No shots yet. Recording tracks the black and grey ball. Inside 4 ft is 2, outside is 3.</Text>
         ) : null}
         {session.shots.map((shot) => (
           <View key={shot.id} style={styles.shot}>
             <View style={{ flex: 1 }}>
               <Text style={styles.shotTitle}>
                 {formatElapsed(shot.timestampMs)} · {ZONE_LABEL[shot.distanceZone]} · {shot.distanceFeet} ft
+                {shot.result === 'make' ? ` · +${shot.pointsAwarded}` : ''}
               </Text>
               <Text style={styles.help}>
                 {shot.arcDegrees}° arc · release {shot.releaseConsistency}

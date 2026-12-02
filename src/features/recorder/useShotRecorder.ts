@@ -1,12 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
+import type { CameraHandle } from '../../components/CameraStage';
 import { applyModeShot, armChance, currentLook, initialMode, tickMode, type ModeSnapshot } from '../../domain/gameModes';
 import { createId } from '../../domain/id';
+import { pointsAwardedForShot } from '../../domain/scoreboard';
 import { buildShot, recomputeSession } from '../../domain/shots';
-import type { GameMode, HeadToHeadSide, Shot } from '../../domain/types';
+import type { GameMode, HeadToHeadSide, Shot, ShotResult } from '../../domain/types';
 import { createShotDetector } from '../../detection/createShotDetector';
 import type { ShotDetector, ShotLook } from '../../detection/ShotDetector';
-import type { CameraHandle } from '../../components/CameraStage';
+import { decodeJpegBase64 } from '../../vision/decodeFrame';
 import { useApp } from '../../state/AppContext';
+
+export interface LiveBoard {
+  score: number;
+  twos: number;
+  threes: number;
+  liveFeet: number | null;
+  searching: boolean;
+  cameraNeeded: boolean;
+  last: { result: ShotResult; distanceFeet: number; points: number } | null;
+}
+
+const EMPTY_BOARD: LiveBoard = {
+  score: 0,
+  twos: 0,
+  threes: 0,
+  liveFeet: null,
+  searching: true,
+  cameraNeeded: false,
+  last: null,
+};
 
 export function useShotRecorder(options: {
   mode: GameMode;
@@ -20,6 +42,7 @@ export function useShotRecorder(options: {
   const [snapshot, setSnapshot] = useState<ModeSnapshot>(() => initialMode(options.mode, Date.now()));
   const [elapsedMs, setElapsedMs] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [board, setBoard] = useState<LiveBoard>(EMPTY_BOARD);
 
   const modeRef = useRef(options.mode);
   const userRef = useRef(options.userId);
@@ -28,7 +51,9 @@ export function useShotRecorder(options: {
   const shotsRef = useRef<Shot[]>([]);
   const detectorRef = useRef<ShotDetector | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const videoRef = useRef<Promise<{ uri: string } | undefined> | null>(null);
+  const frameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const capturing = useRef(false);
+  const missedCaptures = useRef(0);
   const startedRef = useRef(0);
   const sessionRef = useRef('');
   const stoppingRef = useRef(false);
@@ -51,8 +76,10 @@ export function useShotRecorder(options: {
 
   useEffect(() => {
     return () => {
+      stoppingRef.current = true;
       detectorRef.current?.stop();
       if (timerRef.current) clearInterval(timerRef.current);
+      if (frameTimer.current) clearTimeout(frameTimer.current);
     };
   }, []);
 
@@ -60,6 +87,39 @@ export function useShotRecorder(options: {
     const next = armChance(stateRef.current);
     stateRef.current = next;
     setSnapshot(next);
+  }
+
+  function scheduleFrame() {
+    if (frameTimer.current) clearTimeout(frameTimer.current);
+    frameTimer.current = setTimeout(() => void captureOnce(), 180);
+  }
+
+  async function captureOnce() {
+    if (stoppingRef.current || phaseRef.current !== 'recording') return;
+    if (capturing.current) {
+      scheduleFrame();
+      return;
+    }
+    capturing.current = true;
+    try {
+      const base64 = await cameraRef.current?.captureFrame();
+      if (stoppingRef.current || phaseRef.current !== 'recording') return;
+      const frame = base64 ? decodeJpegBase64(base64, Date.now() - startedRef.current) : null;
+      if (!frame) {
+        missedCaptures.current += 1;
+        if (missedCaptures.current >= 3) {
+          setBoard((prev) => ({ ...prev, cameraNeeded: true, searching: false, liveFeet: null }));
+        }
+      } else {
+        missedCaptures.current = 0;
+        detectorRef.current?.pushFrame?.(frame);
+      }
+    } catch {
+      missedCaptures.current += 1;
+    } finally {
+      capturing.current = false;
+      if (!stoppingRef.current && phaseRef.current === 'recording') scheduleFrame();
+    }
   }
 
   async function start() {
@@ -91,31 +151,43 @@ export function useShotRecorder(options: {
     shotsRef.current = [];
     startedRef.current = startedAt;
     sessionRef.current = sessionId;
+    missedCaptures.current = 0;
     const initial = initialMode(mode, startedAt);
     stateRef.current = initial;
     setSnapshot(initial);
     setElapsedMs(0);
     setNotice(null);
+    setBoard(EMPTY_BOARD);
     setPhase('recording');
 
     const detector = createShotDetector();
     detectorRef.current = detector;
     detector.setLook(toLook(currentLook(initial)));
+    detector.onTrack?.((sample) => {
+      if (stoppingRef.current) return;
+      setBoard((prev) => ({
+        ...prev,
+        liveFeet: sample.distanceFeet,
+        searching: sample.distanceFeet == null,
+        cameraNeeded: false,
+      }));
+    });
     detector.onShot((event) => {
       if (stoppingRef.current || stateRef.current.status === 'complete') return;
       const now = Date.now();
       const applied = applyModeShot(stateRef.current, event, now);
+      const pointsAwarded = pointsAwardedForShot(event.distanceFeet, event.result);
       const shot = buildShot({
         sessionId,
         index: shotsRef.current.length,
         recordedAt: new Date(now).toISOString(),
         event,
-        zone: applied.zone,
-        distanceFeet: applied.distanceFeet,
-        courtX: applied.courtX,
-        courtY: applied.courtY,
+        zone: event.distanceZone,
+        distanceFeet: event.distanceFeet,
+        courtX: event.courtX,
+        courtY: event.courtY,
         buzzerEligible: applied.buzzerEligible,
-        pointsAwarded: applied.pointsAwarded,
+        pointsAwarded,
         videoUri: null,
       });
       shotsRef.current = [...shotsRef.current, shot];
@@ -123,10 +195,17 @@ export function useShotRecorder(options: {
       detector.setLook(toLook(currentLook(applied.state)));
       setSnapshot(applied.state);
       setElapsedMs(now - startedAt);
+      setBoard((prev) => ({
+        ...prev,
+        score: prev.score + pointsAwarded,
+        twos: prev.twos + (pointsAwarded === 2 ? 1 : 0),
+        threes: prev.threes + (pointsAwarded === 3 ? 1 : 0),
+        last: { result: event.result, distanceFeet: event.distanceFeet, points: pointsAwarded },
+      }));
       if (applied.state.status === 'complete') void finish();
     });
     detector.start({ mode, startedAtMs: startedAt });
-    videoRef.current = cameraRef.current?.startRecording() ?? null;
+    // Stills feed the tracker. A video recording blocks picture capture on iOS, so the session keeps the shots without a video file.
     timerRef.current = setInterval(() => {
       const now = Date.now();
       setElapsedMs(now - startedRef.current);
@@ -135,6 +214,7 @@ export function useShotRecorder(options: {
       setSnapshot(ticked);
       if (ticked.status === 'complete') void finish();
     }, 250);
+    scheduleFrame();
   }
 
   async function finish() {
@@ -145,22 +225,15 @@ export function useShotRecorder(options: {
     detectorRef.current = null;
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
+    if (frameTimer.current) clearTimeout(frameTimer.current);
+    frameTimer.current = null;
     cameraRef.current?.stopRecording();
-    let videoUri: string | null = null;
-    try {
-      videoUri = (await videoRef.current)?.uri ?? null;
-    } catch {
-      videoUri = null;
-    }
     const userId = userRef.current;
     if (!userId) {
       setPhase('idle');
       return;
     }
-    const shots = shotsRef.current.map((shot) => ({
-      ...shot,
-      videoSegment: { ...shot.videoSegment, uri: videoUri },
-    }));
+    const shots = shotsRef.current;
     const linked = h2hRef.current;
     const session = recomputeSession({
       id: sessionRef.current,
@@ -176,7 +249,7 @@ export function useShotRecorder(options: {
       points: 0,
       letters: 0,
       completed: stateRef.current.status === 'complete',
-      videoUri,
+      videoUri: null,
       headToHeadId: linked?.id,
       headToHeadSide: linked?.side,
     });
@@ -191,6 +264,7 @@ export function useShotRecorder(options: {
     snapshot,
     elapsedMs,
     notice,
+    board,
     start,
     stop: finish,
     toggleChance,

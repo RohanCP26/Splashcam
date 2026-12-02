@@ -1,4 +1,5 @@
 import { createId } from './id';
+import { pointsAwardedForShot } from './scoreboard';
 import type { GameMode, Session, Shot, ShotResult, ShotTag } from './types';
 import type { ShotEvent } from '../detection/ShotDetector';
 import { isLongRange } from './zones';
@@ -97,7 +98,7 @@ export function recomputeSession(session: Session): Session {
     makes,
     attempts: shots.length,
     longestStreak: longest,
-    points: session.mode === 'three_point' ? points : makes,
+    points,
     letters,
   };
 }
@@ -125,9 +126,8 @@ export function setTrickDifficulty(session: Session, shotId: string, difficulty:
   return recomputeSession({ ...session, shots });
 }
 
-function pointsForFlip(mode: GameMode, shot: Shot, result: Shot['result']): number {
-  if (mode !== 'three_point' || result !== 'make') return result === 'make' ? 1 : 0;
-  return shot.pointsAwarded > 0 ? shot.pointsAwarded : 1;
+function pointsForFlip(_mode: GameMode, shot: Shot, result: Shot['result']): number {
+  return pointsAwardedForShot(shot.distanceFeet, result);
 }
 
 function round1(value: number): number {

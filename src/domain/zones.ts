@@ -73,6 +73,26 @@ export function isLongRange(zone: DistanceZone, feet: number): boolean {
   return zone === 'deep' || feet >= 26;
 }
 
+export function zoneForFeet(feet: number): DistanceZone {
+  if (feet <= 6) return 'paint';
+  if (feet <= 12) return 'short';
+  if (feet <= 21) return 'mid';
+  if (feet <= 25) return 'three';
+  return 'deep';
+}
+
+/** Maps a measured release onto the chart. The hoop sits at the bottom, so closer shots have a higher courtY. */
+export function courtPointForFeet(cx: number, feet: number): { courtX: number; courtY: number } {
+  const courtX = roundCourt(clamp(cx, 0.05, 0.95));
+  const along = clamp(feet, 0, 32) / 32;
+  const courtY = roundCourt(clamp(0.94 - along * 0.86, 0.06, 0.94));
+  return { courtX, courtY };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
 export const MODE_META: { id: GameMode; label: string; short: string; blurb: string }[] = [
   { id: 'free_shoot', label: 'Free Shoot', short: 'Free', blurb: 'Shoot as long as you want.' },
   {
