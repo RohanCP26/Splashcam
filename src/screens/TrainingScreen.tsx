@@ -30,7 +30,7 @@ export function TrainingScreen() {
             ? 'This device has no front camera, so the laptop cannot see a picture.'
             : link.localOnly
               ? 'Keep the phone and laptop on the same Wi-Fi, then start the app on the laptop with npm start.'
-              : 'The laptop opens this page and draws a green outline around the ball.'}
+              : 'Google Chrome on the laptop shows this live camera and a green outline around the ball.'}
         </Text>
       </View>
     </View>
