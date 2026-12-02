@@ -65,7 +65,7 @@ export function AccountScreen() {
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.name}>Training mode</Text>
-            <Muted>Hides the tab bar, scores, and social screens. Recordings stay on this device.</Muted>
+            <Muted>Turns the app into the front camera. Your laptop shows the live picture, a green outline on the ball, and how confident the tracker is.</Muted>
           </View>
           <Switch
             value={profile.trainingMode}

@@ -31,7 +31,7 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=
 
 ## Training mode
 
-The Account tab toggles Training Mode. It hides the tab bar and scoring, records clips with device and optional hoop/lighting labels, and can export or bulk-upload them. Turning it off restores the rest of the app.
+The Account tab toggles Training mode. The phone becomes a front-camera feed and sends frames to a viewer on the laptop. `npm start` runs that viewer with Expo. When the phone connects, the laptop browser opens `http://localhost:8791` and draws a green outline around the ball plus the detection confidence. The phone and laptop need the same Wi-Fi. Exit training mode to restore the rest of the app.
 
 ## Game modes
 
