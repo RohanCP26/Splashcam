@@ -65,7 +65,7 @@ export function AccountScreen() {
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.name}>Training mode</Text>
-            <Muted>Chrome on your Mac uses Rohans Iphone 17 as its camera and draws a green outline around the ball.</Muted>
+            <Muted>The laptop Chrome page shows this phone's live camera and a green outline around the ball. Recording on the home screen sends the same picture.</Muted>
           </View>
           <Switch
             value={profile.trainingMode}

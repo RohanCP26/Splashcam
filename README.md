@@ -16,7 +16,7 @@ npm run web
 
 Recording talks to `ShotDetector` (`src/detection/ShotDetector.ts`). `createShotDetector()` returns `VisionShotDetector`, which reads camera stills and finds the ball in `src/vision/ballTracker.ts` by luminance and roundness. Distance comes from how large the ball appears. A make released at 4 feet or closer scores 2. Farther makes score 3. Replace that function to swap the tracker. `MockShotDetector` stays for tests.
 
-Timed modes mark a make in the last two seconds as a buzzer-beater. Highlight clips store a release-to-net window at half speed and export a 1080×1920 card for TikTok, Reels, and Shorts. The tracked session samples stills instead of a video file, because a recording blocks the stills the tracker needs.
+Timed modes mark a make in the last two seconds as a buzzer-beater. Highlight clips store a release-to-net window at half speed and export a 1080×1920 card for TikTok, Reels, and Shorts. The tracked session samples stills instead of a video file, because a recording blocks the stills the tracker needs. Those stills also go to the laptop viewer while the session is recording.
 
 ## Data
 
@@ -31,7 +31,7 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=
 
 ## Training mode
 
-The Account tab toggles Training mode. `npm start` opens Google Chrome at `http://localhost:8791`. Chrome uses the Mac Continuity Camera and selects Rohans Iphone 17, so the page shows that live iPhone picture, a green outline around the ball, and the detection confidence. Keep the iPhone near the Mac on the same Apple ID, and leave the Splashcam camera closed so the Mac can use it. Exit training mode to restore the rest of the app.
+The Account tab toggles Training mode. The phone's front camera sends live pictures to a viewer on the laptop. Recording on the home screen sends those same pictures, so Chrome keeps updating while a session is recording. `npm start` runs that viewer with Expo and opens it in Google Chrome at `http://localhost:8791`. The page shows the iPhone camera, a green outline around the ball, and the detection confidence. The phone and laptop need the same Wi-Fi. Exit training mode to restore the rest of the app.
 
 ## Game modes
 

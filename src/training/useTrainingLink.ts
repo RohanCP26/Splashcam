@@ -1,120 +1,108 @@
-import Constants from 'expo-constants';
 import { useEffect, useState, type RefObject } from 'react';
 import type { CameraHandle } from '../components/CameraStage';
-import { findBall } from '../vision/ballTracker';
-import { decodeJpegBase64 } from '../vision/decodeFrame';
-import { trainingViewerHost, trainingViewerHttpUrl, trainingViewerSocketUrl } from './viewerHost';
+import {
+  CAPTURE_BUDGET_MS,
+  LIVE_JPEG_QUALITY,
+  captureWithin,
+  detectionFrameMessage,
+  frameFits,
+  imageFrameMessage,
+  nextCaptureDelay,
+  readLiveFrame,
+} from './liveFrame';
+import { useViewerSocket } from './useViewerSocket';
 
 export function useTrainingLink(cameraRef: RefObject<CameraHandle | null>, active: boolean, capture = true) {
-  const host = trainingViewerHost([
-    expoDebuggerHost(),
-    Constants.expoConfig?.hostUri,
-    Constants.linkingUri,
-  ]);
-  const viewerUrl = trainingViewerHttpUrl(host);
-  const localOnly = host === '127.0.0.1';
-  const [link, setLink] = useState<'connecting' | 'live' | 'offline'>('connecting');
+  const viewer = useViewerSocket(active);
   const [confidence, setConfidence] = useState<number | null>(null);
   const [cameraMissing, setCameraMissing] = useState(false);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !capture) return;
     let cancelled = false;
-    let socket: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let loopTimer: ReturnType<typeof setTimeout> | null = null;
-    let capturing = false;
+    let busy = false;
     let missedFrames = 0;
     let shot = 0;
 
-    const connect = () => {
-      if (cancelled) return;
-      setLink('connecting');
-      const next = new WebSocket(trainingViewerSocketUrl(host));
-      let settled = false;
-      socket = next;
-      next.onopen = () => {
-        if (!cancelled) setLink('live');
-      };
-      next.onerror = () => next.close();
-      next.onclose = () => {
-        if (cancelled || settled) return;
-        settled = true;
-        setLink('offline');
-        reconnectTimer = setTimeout(connect, 1200);
-      };
+    const arm = (delay: number) => {
+      if (loopTimer) clearTimeout(loopTimer);
+      loopTimer = setTimeout(() => void tick(), delay);
     };
 
     const tick = async () => {
       if (cancelled) return;
-      if (!capturing && socket?.readyState === WebSocket.OPEN) {
-        capturing = true;
+      const socket = viewer.socketRef.current;
+      if (busy || socket?.readyState !== WebSocket.OPEN) {
+        arm(busy ? 60 : 200);
+        return;
+      }
+      busy = true;
+      const status = { timedOut: false };
+      const started = Date.now();
+      const pending = captureWithin(
+        Promise.resolve(cameraRef.current?.captureFrame({ quality: LIVE_JPEG_QUALITY }) ?? null),
+        CAPTURE_BUDGET_MS,
+        status,
+      );
+      let image: string | null = null;
+      try {
+        image = await pending.result;
+      } catch {
+        image = null;
+      }
+      pending.finished.finally(() => {
+        busy = false;
+      });
+      if (cancelled) return;
+      const elapsed = Date.now() - started;
+      if (!image) {
+        arm(status.timedOut ? 80 : 120);
+        if (!status.timedOut) {
+          missedFrames += 1;
+          if (missedFrames >= 3) setCameraMissing(true);
+        }
+        return;
+      }
+      missedFrames = 0;
+      setCameraMissing(false);
+      shot += 1;
+      const frameShot = shot;
+      const jpeg = image;
+      const current = socket;
+      // Queue the next still before detection. The camera wait then overlaps the decode.
+      arm(frameFits(jpeg) ? nextCaptureDelay(elapsed) : 80);
+      if (current.readyState === WebSocket.OPEN && frameFits(jpeg)) {
         try {
-          const image = await cameraRef.current?.captureFrame({ quality: 0.28 });
-          if (cancelled) return;
-          if (!image) {
-            missedFrames += 1;
-            if (missedFrames >= 3) setCameraMissing(true);
-          } else if (socket.readyState === WebSocket.OPEN) {
-            missedFrames = 0;
-            setCameraMissing(false);
-            shot += 1;
-            const frameShot = shot;
-            socket.send(
-              JSON.stringify({
-                type: 'frame',
-                shot: frameShot,
-                image,
-                width: 0,
-                height: 0,
-                ball: null,
-              }),
-            );
-            let width = 0;
-            let height = 0;
-            let ball: { cx: number; cy: number; radiusPx: number; confidence: number } | null = null;
-            if (image.length < 1_800_000) {
-              const decoded = decodeJpegBase64(image, 0);
-              const sighting = decoded ? findBall(decoded) : null;
-              width = decoded?.width ?? 0;
-              height = decoded?.height ?? 0;
-              setConfidence(sighting ? sighting.confidence : null);
-              if (sighting) {
-                ball = {
-                  cx: sighting.cx,
-                  cy: sighting.cy,
-                  radiusPx: sighting.radiusPx,
-                  confidence: Math.round(sighting.confidence * 100) / 100,
-                };
-              }
-            }
-            if (!cancelled && socket.readyState === WebSocket.OPEN) {
-              socket.send(JSON.stringify({ type: 'frame', shot: frameShot, width, height, ball }));
-            }
-          }
+          current.send(JSON.stringify(imageFrameMessage(frameShot, jpeg)));
         } catch {
-          // The next tick tries the camera again.
-        } finally {
-          capturing = false;
+          // The next still is the next picture on the laptop.
         }
       }
-      if (!cancelled) loopTimer = setTimeout(() => void tick(), 80);
+      setTimeout(() => {
+        if (cancelled || current.readyState !== WebSocket.OPEN) return;
+        const reading = readLiveFrame(jpeg, 0);
+        if (!cancelled) setConfidence(reading.confidence);
+        try {
+          current.send(JSON.stringify(detectionFrameMessage(frameShot, reading.width, reading.height, reading.ball)));
+        } catch {
+          // The picture is already on the laptop. The outline catches up on the next frame.
+        }
+      }, 0);
     };
 
-    connect();
-    if (capture) loopTimer = setTimeout(() => void tick(), 400);
+    arm(300);
     return () => {
       cancelled = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (loopTimer) clearTimeout(loopTimer);
-      socket?.close();
     };
-  }, [active, cameraRef, capture, host]);
+  }, [active, cameraRef, capture, viewer.socketRef]);
 
-  return { link, confidence, cameraMissing, viewerUrl, localOnly };
-}
-
-function expoDebuggerHost(): string | null {
-  const go = Constants.expoGoConfig as { debuggerHost?: string } | null;
-  return go?.debuggerHost ?? null;
+  return {
+    link: viewer.link,
+    confidence,
+    cameraMissing,
+    viewerUrl: viewer.viewerUrl,
+    localOnly: viewer.localOnly,
+  };
 }

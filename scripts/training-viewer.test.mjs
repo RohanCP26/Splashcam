@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserCommand, startTrainingViewer } from './training-viewer.mjs';
+import { MAX_VIEWER_MESSAGE_CHARS, browserCommand, startTrainingViewer, viewerFramePlan } from './training-viewer.mjs';
 
 test('the viewer opens in Google Chrome', () => {
   assert.deepEqual(browserCommand('http://localhost:8791', 'darwin'), {
@@ -85,6 +85,59 @@ test('a detection update keeps the camera picture for a new browser tab', async 
     laptop.close();
     phone.close();
     late.close();
+  } finally {
+    await viewer.close();
+  }
+});
+
+test('a newer jpeg replaces the picture and a detection keeps the previous one', () => {
+  const first = viewerFramePlan(null, { type: 'frame', shot: 1, image: 'aaa', ball: null });
+  assert.equal(first.action, 'replace');
+  assert.equal(first.image, 'aaa');
+  const detection = viewerFramePlan(first, {
+    type: 'frame',
+    shot: 1,
+    width: 80,
+    height: 60,
+    ball: { cx: 0.2, cy: 0.3, radiusPx: 6, confidence: 0.64 },
+  });
+  assert.equal(detection.action, 'overlay');
+  assert.equal(detection.image, 'aaa');
+  assert.equal(detection.message.ball.confidence, 0.64);
+  const next = viewerFramePlan(detection, { type: 'frame', shot: 2, image: 'bbb' });
+  assert.equal(next.action, 'replace');
+  assert.equal(next.image, 'bbb');
+});
+
+test('the page swaps in a jpeg without waiting on the previous load', async () => {
+  const viewer = await startTrainingViewer({ port: 0, openBrowser: () => {} });
+  try {
+    const html = await (await fetch(viewer.url)).text();
+    assert.match(html, /loadToken/);
+    assert.match(html, /new Image/);
+    assert.equal(html.includes('await showFrame'), false);
+    assert.ok(MAX_VIEWER_MESSAGE_CHARS >= 16_000_000);
+  } finally {
+    await viewer.close();
+  }
+});
+
+test('an oversized frame is dropped and the next frame still arrives', async () => {
+  const viewer = await startTrainingViewer({ port: 0, openBrowser: () => {}, maxMessageChars: 80 });
+  try {
+    const laptop = new WebSocket(`${viewer.socketUrl}?role=viewer`);
+    await openedSocket(laptop);
+    const phone = new WebSocket(`${viewer.socketUrl}?role=phone`);
+    await openedSocket(phone);
+    const first = nextMessage(laptop);
+    phone.send(JSON.stringify({ type: 'frame', shot: 1, image: 'aaa' }));
+    assert.equal(JSON.parse(await first).shot, 1);
+    phone.send(JSON.stringify({ type: 'frame', shot: 2, image: 'x'.repeat(200) }));
+    const third = nextMessage(laptop);
+    phone.send(JSON.stringify({ type: 'frame', shot: 3, image: 'ccc' }));
+    assert.equal(JSON.parse(await third).shot, 3);
+    laptop.close();
+    phone.close();
   } finally {
     await viewer.close();
   }

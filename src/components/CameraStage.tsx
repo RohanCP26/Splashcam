@@ -78,7 +78,9 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
       try {
         const picture = await cameraRef.current.takePictureAsync({
           base64: true,
-          quality: options?.quality ?? 0.2,
+          quality: options?.quality ?? 0.15,
+          exif: false,
+          shutterSound: false,
         });
         return picture?.base64 ?? null;
       } catch {
@@ -103,11 +105,12 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
   }
 
   return (
-    <CameraView
+      <CameraView
       ref={cameraRef}
       style={styles.fill}
       facing="front"
       mode={stills ? 'picture' : 'video'}
+      animateShutter={false}
       pictureSize={stills ? pictureSize : undefined}
       onCameraReady={() => {
         if (!stills || sized.current) {
