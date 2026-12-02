@@ -7,10 +7,10 @@ Beta mobile app for a phone mounted on a mini hoop. It tracks a black and grey b
 ```bash
 npm install
 npm test
-npm run web
+npm start
 ```
 
-`npm start` opens the Expo dev server for Expo Go, Android, or iOS.
+`npm start` opens the Expo dev server for the iPhone. It advertises this computer's Wi-Fi address, not localhost, and signs the project anonymously so Expo Go can open it. Keep the phone and the computer on the same Wi-Fi, then scan the QR code in Expo Go. `npm run web` is only the browser preview.
 
 ## Shot detector
 
