@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { encode as encodeJpeg } from 'jpeg-js';
+import { encode as encodeJpeg } from '../vendor/jpeg-js';
 import { paintFrame } from '../vision/paintFrame';
 import { captureWithin, nextCaptureDelay, readLiveFrame } from './liveFrame';
 
