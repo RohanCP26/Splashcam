@@ -30,16 +30,19 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "ws": "^8.23.1"
   },
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web",
+    "start": "node scripts/dev.mjs",
+    "android": "node scripts/dev.mjs --android",
+    "ios": "node scripts/dev.mjs --ios",
+    "web": "node scripts/dev.mjs --web",
+    "viewer": "node scripts/training-viewer.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/domain/*.test.ts src/detection/*.test.ts src/vision/*.test.ts"
+    "test": "tsx --test src/domain/*.test.ts src/detection/*.test.ts src/vision/*.test.ts src/training/*.test.ts && node --test scripts/training-viewer.test.mjs"
   },
   "private": true
 }

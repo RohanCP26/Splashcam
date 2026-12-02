@@ -7,7 +7,7 @@ import { colors } from '../theme';
 export interface CameraHandle {
   startRecording: () => Promise<{ uri: string } | undefined>;
   stopRecording: () => void;
-  captureFrame: () => Promise<string | null>;
+  captureFrame: (options?: { quality?: number }) => Promise<string | null>;
 }
 
 type Phase = 'probe' | 'live' | 'sim';
@@ -61,10 +61,13 @@ export const CameraStage = forwardRef<CameraHandle, { active: boolean; showStatu
         // Stopping when nothing is recording is safe to ignore.
       }
     },
-    async captureFrame() {
+    async captureFrame(options) {
       if (phase !== 'live' || !cameraRef.current) return null;
       try {
-        const picture = await cameraRef.current.takePictureAsync({ base64: true, quality: 0.2 });
+        const picture = await cameraRef.current.takePictureAsync({
+          base64: true,
+          quality: options?.quality ?? 0.2,
+        });
         return picture?.base64 ?? null;
       } catch {
         return null;
