@@ -1,11 +1,7 @@
-import { MockShotDetector } from './MockShotDetector';
 import type { ShotDetector } from './ShotDetector';
+import { VisionShotDetector } from './VisionShotDetector';
 
-/**
- * The trained shot model is not in the app yet.
- * Replace the body of this function with that model. Keep the ShotDetector
- * interface so recording, tags, and highlights stay the same.
- */
+/** The live tracker. Swap the class here if a different model replaces it. */
 export function createShotDetector(): ShotDetector {
-  return new MockShotDetector();
+  return new VisionShotDetector();
 }

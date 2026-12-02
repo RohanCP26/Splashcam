@@ -1,4 +1,5 @@
 import type { DistanceZone, GameMode, ShotResult } from '../domain/types';
+import type { CameraFrame } from '../vision/distance';
 
 /**
  * A look tells the detector where the player is supposed to be shooting.
@@ -37,13 +38,22 @@ export interface ShotEvent {
   netTimestampMs: number;
 }
 
+/** A live distance reading while the ball is in view. `distanceFeet` is null when the ball is not visible. */
+export interface TrackSample {
+  distanceFeet: number | null;
+  timestampMs: number;
+}
+
 /**
- * Replace MockShotDetector with a trained model by implementing this
- * interface. Callers (the recorder) should not need to change.
+ * The recorder talks only to this interface. VisionShotDetector is the
+ * connected tracker. A replacement still implements these methods.
+ * `pushFrame` feeds one camera image. `onTrack` reports the live distance.
  */
 export interface ShotDetector {
   start(session: DetectorSession): void;
   stop(): void;
   setLook(look: ShotLook | null): void;
   onShot(listener: (event: ShotEvent) => void): () => void;
+  pushFrame?(frame: CameraFrame): void;
+  onTrack?(listener: (sample: TrackSample) => void): () => void;
 }
