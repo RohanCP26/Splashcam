@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { colors } from '../theme';
+import { trainingCameraLayout } from '../training/ballOutline';
 
 export interface CameraHandle {
   startRecording: () => Promise<{ uri: string } | undefined>;
@@ -11,14 +12,9 @@ export interface CameraHandle {
   availability: () => Phase;
 }
 
-export interface PreviewBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 type Phase = 'probe' | 'live' | 'sim';
+
+const previewLayout = trainingCameraLayout();
 
 export const CameraStage = forwardRef<
   CameraHandle,
@@ -27,9 +23,8 @@ export const CameraStage = forwardRef<
     showStatus?: boolean;
     stills?: boolean;
     mirror?: boolean;
-    previewBox?: PreviewBox | null;
   }
->(function CameraStage({ active, showStatus = true, stills = false, mirror = false, previewBox = null }, ref) {
+>(function CameraStage({ active, showStatus = true, stills = false, mirror = false }, ref) {
   const cameraRef = useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>('probe');
@@ -123,22 +118,10 @@ export const CameraStage = forwardRef<
     );
   }
 
-  const fitted =
-    previewBox && previewBox.width > 0 && previewBox.height > 0
-      ? {
-          position: 'absolute' as const,
-          left: previewBox.x,
-          top: previewBox.y,
-          width: previewBox.width,
-          height: previewBox.height,
-          backgroundColor: '#090B0D',
-        }
-      : styles.fill;
-
   return (
       <CameraView
       ref={cameraRef}
-      style={fitted}
+      style={styles.fill}
       facing="front"
       mirror={mirror}
       mode={stills ? 'picture' : 'video'}
@@ -217,10 +200,10 @@ function CourtBackdrop() {
 const styles = StyleSheet.create({
   fill: {
     position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+    top: previewLayout.top,
+    right: previewLayout.right,
+    bottom: previewLayout.bottom,
+    left: previewLayout.left,
     backgroundColor: '#090B0D',
   },
   badge: {

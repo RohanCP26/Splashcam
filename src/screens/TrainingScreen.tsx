@@ -5,7 +5,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { CameraStage, type CameraHandle } from '../components/CameraStage';
 import { useApp } from '../state/AppContext';
 import { colors } from '../theme';
-import { ballOutlinePosition, letterboxContain, type ViewSize } from '../training/ballOutline';
+import { ballOutlinePosition, type ViewSize } from '../training/ballOutline';
 import { useTrainingCamera } from '../training/useTrainingCamera';
 
 export function TrainingScreen() {
@@ -16,7 +16,6 @@ export function TrainingScreen() {
   const [view, setView] = useState<ViewSize>({ width: 0, height: 0 });
   const frame = sighting.cameraMissing ? null : sighting.frame;
   const ball = sighting.cameraMissing ? null : sighting.ball;
-  const previewBox = frame ? letterboxContain(frame, view) : null;
   const outline = ballOutlinePosition(frame, view, ball);
   const confidence = sighting.cameraMissing
     ? 'No camera'
@@ -32,7 +31,7 @@ export function TrainingScreen() {
         setView((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
       }}
     >
-      <CameraStage ref={cameraRef} active stills mirror showStatus={false} previewBox={previewBox} />
+      <CameraStage ref={cameraRef} active stills mirror showStatus={false} />
       {outline && view.width > 0 ? (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <Svg width={view.width} height={view.height}>
