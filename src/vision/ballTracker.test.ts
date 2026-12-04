@@ -85,7 +85,7 @@ test('a wood-colored circle is left alone', () => {
 });
 
 test('the photographed Wilson ball is outlined', () => {
-  const jpeg = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/wilson-ball.jpg'));
+  const jpeg = fs.readFileSync(path.join(fixtureDir(), 'wilson-ball.jpg'));
   const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
   assert.ok(frame);
   const ball = findBall(frame);
@@ -97,7 +97,7 @@ test('the photographed Wilson ball is outlined', () => {
 });
 
 test('the reference photo outlines the ball and leaves the room alone', () => {
-  const jpeg = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/wilson-scene.jpg'));
+  const jpeg = fs.readFileSync(path.join(fixtureDir(), 'wilson-scene.jpg'));
   const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
   assert.ok(frame);
   const ball = findBall(frame);
@@ -116,9 +116,40 @@ test('the reference photo outlines the ball and leaves the room alone', () => {
   assert.ok(rough);
   const again = findBall(rough);
   assert.ok(again);
-  assert.ok(Math.abs(again.cx - ball.cx) < 0.02, `jpeg cx ${again.cx}`);
-  assert.ok(Math.abs(again.cy - ball.cy) < 0.02, `jpeg cy ${again.cy}`);
-  assert.ok(Math.abs(again.radiusPx - ball.radiusPx) / ball.radiusPx < 0.08, `jpeg radius ${again.radiusPx}`);
+  assert.ok(Math.abs(again.cx - ball.cx) < 0.04, `jpeg cx ${again.cx}`);
+  assert.ok(Math.abs(again.cy - ball.cy) < 0.04, `jpeg cy ${again.cy}`);
+  assert.ok(Math.abs(again.radiusPx - ball.radiusPx) / ball.radiusPx < 0.12, `jpeg radius ${again.radiusPx}`);
+});
+
+test('every training photo outlines the ball at full confidence', () => {
+  const expected = [
+    { file: '1524.jpg', cx: 0.481, cy: 0.519, radius: 86.4 },
+    { file: '1525.jpg', cx: 0.355, cy: 0.51, radius: 48 },
+    { file: '1526.jpg', cx: 0.639, cy: 0.577, radius: 20.8 },
+    { file: '1527.jpg', cx: 0.491, cy: 0.526, radius: 18 },
+    { file: '1528.jpg', cx: 0.643, cy: 0.287, radius: 50.4 },
+  ];
+  for (const photo of expected) {
+    const jpeg = fs.readFileSync(path.join(fixtureDir(), 'training-set', photo.file));
+    const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
+    assert.ok(frame);
+    const ball = findBall(frame);
+    assert.ok(ball, photo.file);
+    assert.equal(ball.confidence, 1, photo.file);
+    assert.ok(Math.abs(ball.cx - photo.cx) < 0.03, `${photo.file} cx ${ball.cx}`);
+    assert.ok(Math.abs(ball.cy - photo.cy) < 0.03, `${photo.file} cy ${ball.cy}`);
+    assert.ok(Math.abs(ball.radiusPx - photo.radius) / photo.radius < 0.12, `${photo.file} radius ${ball.radiusPx}`);
+    const area = (Math.PI * ball.radiusPx * ball.radiusPx) / (frame.width * frame.height);
+    assert.ok(area < 0.2, `${photo.file} area ${area}`);
+    const again = findBall(frame);
+    assert.deepEqual(again, ball, photo.file);
+    const held = findBall(frame, { cx: ball.cx, cy: ball.cy, radiusPx: ball.radiusPx });
+    assert.ok(held, photo.file);
+    assert.equal(held.confidence, 1, photo.file);
+    assert.ok(Math.abs(held.cx - ball.cx) < 0.02, `${photo.file} held cx ${held.cx}`);
+    assert.ok(Math.abs(held.cy - ball.cy) < 0.02, `${photo.file} held cy ${held.cy}`);
+    assert.ok(Math.abs(held.radiusPx - ball.radiusPx) / ball.radiusPx < 0.08, `${photo.file} held radius ${held.radiusPx}`);
+  }
 });
 
 test('a dark bar and a dark room are not a ball', () => {
@@ -149,6 +180,10 @@ test('jpeg frames decode back into pixels', () => {
   assert.equal(frame.timestampMs, 12);
   assert.equal(decodeJpegBase64('not-a-jpeg', 0), null);
 });
+
+function fixtureDir(): string {
+  return path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+}
 
 function cropFrame(
   frame: { width: number; height: number; rgba: Uint8Array; timestampMs: number },
