@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { encode as encodeJpeg } from '../vendor/jpeg-js';
 import { findBall } from './ballTracker';
 import { decodeJpegBase64 } from './decodeFrame';
@@ -42,6 +45,57 @@ test('a grey ball is found and an orange ball is not', () => {
   assert.equal(findBall(orange), null);
 });
 
+test('the Wilson grey band is found on a wood floor', () => {
+  const grey = paintFrame({
+    width: 320,
+    height: 240,
+    background: [202, 185, 162],
+    circles: [{ cx: 160, cy: 120, radius: 36, color: [131, 128, 118] }],
+  });
+  const ball = findBall(grey);
+  assert.ok(ball);
+  assert.ok(Math.abs(ball.cx - 0.5) < 0.04);
+  assert.ok(Math.abs(ball.cy - 0.5) < 0.04);
+  assert.ok(ball.confidence > 0.5);
+});
+
+test('black panels and the grey band form one outline', () => {
+  const frame = paintFrame({
+    width: 320,
+    height: 240,
+    background: [202, 185, 162],
+    circles: [{ cx: 160, cy: 120, radius: 40, color: [38, 34, 30] }],
+  });
+  paintBand(frame, 160, 120, 40, 108, 132, [160, 156, 146]);
+  const ball = findBall(frame);
+  assert.ok(ball);
+  assert.ok(Math.abs(ball.cx - 0.5) < 0.05);
+  assert.ok(Math.abs(ball.cy - 0.5) < 0.05);
+  assert.ok(ball.radiusPx > 32);
+});
+
+test('a wood-colored circle is left alone', () => {
+  const wood = paintFrame({
+    width: 320,
+    height: 240,
+    background: [236, 232, 224],
+    circles: [{ cx: 160, cy: 120, radius: 36, color: [202, 185, 162] }],
+  });
+  assert.equal(findBall(wood), null);
+});
+
+test('the photographed Wilson ball is outlined', () => {
+  const jpeg = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/wilson-ball.jpg'));
+  const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
+  assert.ok(frame);
+  const ball = findBall(frame);
+  assert.ok(ball);
+  assert.ok(Math.abs(ball.cx - 0.5) < 0.08, `cx ${ball.cx}`);
+  assert.ok(Math.abs(ball.cy - 0.5) < 0.08, `cy ${ball.cy}`);
+  assert.ok(ball.radiusPx > frame.width * 0.25, `radius ${ball.radiusPx}`);
+  assert.ok(ball.confidence > 0.5);
+});
+
 test('a dark bar and a dark room are not a ball', () => {
   const bar = paintFrame({
     width: 320,
@@ -70,6 +124,28 @@ test('jpeg frames decode back into pixels', () => {
   assert.equal(frame.timestampMs, 12);
   assert.equal(decodeJpegBase64('not-a-jpeg', 0), null);
 });
+
+function paintBand(
+  frame: { width: number; rgba: Uint8Array },
+  cx: number,
+  cy: number,
+  radius: number,
+  y0: number,
+  y1: number,
+  color: [number, number, number],
+) {
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = 0; x < frame.width; x += 1) {
+      const dx = x + 0.5 - cx;
+      const dy = y + 0.5 - cy;
+      if (dx * dx + dy * dy > radius * radius) continue;
+      const index = (y * frame.width + x) * 4;
+      frame.rgba[index] = color[0];
+      frame.rgba[index + 1] = color[1];
+      frame.rgba[index + 2] = color[2];
+    }
+  }
+}
 
 function sighting(radius: number) {
   return findBall(
