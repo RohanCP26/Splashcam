@@ -90,6 +90,8 @@ export const CameraStage = forwardRef<
         const picture = await cameraRef.current.takePictureAsync({
           base64: true,
           quality: options?.quality ?? 0.15,
+          // Web captures a PNG unless this is set, and the ball decoder only reads JPEG.
+          imageType: 'jpg',
           exif: false,
           shutterSound: false,
         });
