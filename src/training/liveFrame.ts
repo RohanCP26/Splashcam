@@ -1,3 +1,4 @@
+import type { BallHint } from '../vision/ballTracker';
 import type { CameraFrame } from '../vision/distance';
 import { findBall } from '../vision/ballTracker';
 import { decodeJpegBase64 } from '../vision/decodeFrame';
@@ -14,6 +15,7 @@ export interface LiveBall {
   cy: number;
   radiusPx: number;
   confidence: number;
+  distanceFeet: number;
 }
 
 export function nextCaptureDelay(elapsedMs: number, gapMs = CAPTURE_GAP_MS): number {
@@ -21,22 +23,24 @@ export function nextCaptureDelay(elapsedMs: number, gapMs = CAPTURE_GAP_MS): num
   return Math.max(0, gapMs - elapsedMs);
 }
 
-export function readLiveFrame(image: string, timestampMs: number): {
+export function readLiveFrame(image: string, timestampMs: number, hint: BallHint | null = null): {
   decoded: CameraFrame | null;
   width: number;
   height: number;
   ball: LiveBall | null;
   confidence: number | null;
+  distanceFeet: number | null;
 } {
   const decoded = decodeJpegBase64(image, timestampMs);
-  if (!decoded) return { decoded: null, width: 0, height: 0, ball: null, confidence: null };
-  const sighting = findBall(decoded);
+  if (!decoded) return { decoded: null, width: 0, height: 0, ball: null, confidence: null, distanceFeet: null };
+  const sighting = findBall(decoded, hint);
   const ball = sighting
     ? {
         cx: sighting.cx,
         cy: sighting.cy,
         radiusPx: sighting.radiusPx,
         confidence: Math.round(sighting.confidence * 100) / 100,
+        distanceFeet: sighting.distanceFeet,
       }
     : null;
   return {
@@ -45,6 +49,7 @@ export function readLiveFrame(image: string, timestampMs: number): {
     height: decoded.height,
     ball,
     confidence: sighting ? sighting.confidence : null,
+    distanceFeet: sighting ? sighting.distanceFeet : null,
   };
 }
 

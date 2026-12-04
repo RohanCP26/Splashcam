@@ -6,6 +6,7 @@ import { CameraStage, type CameraHandle } from '../components/CameraStage';
 import { useApp } from '../state/AppContext';
 import { colors } from '../theme';
 import { shownTrainingMark, type ViewSize } from '../training/ballOutline';
+import { formatEstimatedDistance } from '../training/distanceReadout';
 import { useTrainingCamera } from '../training/useTrainingCamera';
 
 export function TrainingScreen() {
@@ -18,6 +19,7 @@ export function TrainingScreen() {
   const ball = sighting.cameraMissing ? null : sighting.ball;
   const mark = shownTrainingMark(frame, view, ball, sighting.confidence);
   const confidence = sighting.cameraMissing ? 'No camera' : `${mark.percent}%`;
+  const distance = formatEstimatedDistance(sighting.cameraMissing || !mark.outline ? null : sighting.distanceFeet);
 
   return (
     <View
@@ -49,11 +51,19 @@ export function TrainingScreen() {
         <Text style={styles.status}>Training</Text>
       </View>
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 20 }]} pointerEvents="none">
-        <Text style={styles.confidence}>{confidence}</Text>
+        <View style={styles.readout}>
+          <Text style={styles.confidence}>{confidence}</Text>
+          {distance ? (
+            <View style={styles.distanceWrap}>
+              <Text style={styles.distance}>{distance}</Text>
+              <Text style={styles.distanceCaption}>estimated</Text>
+            </View>
+          ) : null}
+        </View>
         <Text style={styles.hint}>
           {sighting.cameraMissing
             ? 'This phone has no front camera, so the outline stays off.'
-            : 'The percentage stays at 0 until a green circle is on screen around an object smaller than half the frame.'}
+            : 'The percentage stays at 0 until a green circle is on screen around an object smaller than half the frame, and the estimated distance shows with that circle.'}
         </Text>
       </View>
     </View>
@@ -95,10 +105,31 @@ const styles = StyleSheet.create({
     bottom: 0,
     gap: 4,
   },
+  readout: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 16,
+  },
   confidence: {
     color: colors.make,
     fontSize: 28,
     fontWeight: '800',
+  },
+  distanceWrap: {
+    alignItems: 'flex-end',
+  },
+  distance: {
+    color: colors.gold,
+    fontSize: 28,
+    fontWeight: '800',
+  },
+  distanceCaption: {
+    color: 'rgba(245,193,108,0.85)',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
   },
   hint: {
     color: 'rgba(246,243,236,0.8)',

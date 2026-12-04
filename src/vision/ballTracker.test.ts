@@ -85,7 +85,7 @@ test('a wood-colored circle is left alone', () => {
 });
 
 test('the photographed Wilson ball is outlined', () => {
-  const jpeg = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/wilson-ball.jpg'));
+  const jpeg = fs.readFileSync(path.join(fixtureDir(), 'wilson-ball.jpg'));
   const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
   assert.ok(frame);
   const ball = findBall(frame);
@@ -94,6 +94,62 @@ test('the photographed Wilson ball is outlined', () => {
   assert.ok(Math.abs(ball.cy - 0.5) < 0.08, `cy ${ball.cy}`);
   assert.ok(ball.radiusPx > frame.width * 0.25, `radius ${ball.radiusPx}`);
   assert.ok(ball.confidence > 0.5);
+});
+
+test('the reference photo outlines the ball and leaves the room alone', () => {
+  const jpeg = fs.readFileSync(path.join(fixtureDir(), 'wilson-scene.jpg'));
+  const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
+  assert.ok(frame);
+  const ball = findBall(frame);
+  assert.ok(ball);
+  assert.ok(Math.abs(ball.cx - 0.489) < 0.02, `cx ${ball.cx}`);
+  assert.ok(Math.abs(ball.cy - 0.527) < 0.02, `cy ${ball.cy}`);
+  assert.ok(Math.abs(ball.radiusPx / frame.width - 0.18) < 0.015, `radius ${ball.radiusPx}`);
+
+  assert.equal(findBall(cropFrame(frame, 0, 0, 0.42, 0.28)), null);
+  assert.equal(findBall(cropFrame(frame, 0, 0.67, 1, 0.98)), null);
+  assert.equal(findBall(cropFrame(frame, 0, 0.28, 0.3, 0.5)), null);
+  assert.equal(findBall(cropFrame(frame, 0.16, 0.84, 0.84, 1)), null);
+
+  const encoded = encodeJpeg({ width: frame.width, height: frame.height, data: frame.rgba }, 15);
+  const rough = decodeJpegBase64(Buffer.from(encoded.data).toString('base64'), 2, 2);
+  assert.ok(rough);
+  const again = findBall(rough);
+  assert.ok(again);
+  assert.ok(Math.abs(again.cx - ball.cx) < 0.04, `jpeg cx ${again.cx}`);
+  assert.ok(Math.abs(again.cy - ball.cy) < 0.04, `jpeg cy ${again.cy}`);
+  assert.ok(Math.abs(again.radiusPx - ball.radiusPx) / ball.radiusPx < 0.12, `jpeg radius ${again.radiusPx}`);
+});
+
+test('every training photo outlines the ball at full confidence', () => {
+  const expected = [
+    { file: '1524.jpg', cx: 0.481, cy: 0.519, radius: 86.4 },
+    { file: '1525.jpg', cx: 0.355, cy: 0.51, radius: 48 },
+    { file: '1526.jpg', cx: 0.639, cy: 0.577, radius: 20.8 },
+    { file: '1527.jpg', cx: 0.491, cy: 0.526, radius: 18 },
+    { file: '1528.jpg', cx: 0.643, cy: 0.287, radius: 50.4 },
+  ];
+  for (const photo of expected) {
+    const jpeg = fs.readFileSync(path.join(fixtureDir(), 'training-set', photo.file));
+    const frame = decodeJpegBase64(Buffer.from(jpeg).toString('base64'), 1);
+    assert.ok(frame);
+    const ball = findBall(frame);
+    assert.ok(ball, photo.file);
+    assert.equal(ball.confidence, 1, photo.file);
+    assert.ok(Math.abs(ball.cx - photo.cx) < 0.03, `${photo.file} cx ${ball.cx}`);
+    assert.ok(Math.abs(ball.cy - photo.cy) < 0.03, `${photo.file} cy ${ball.cy}`);
+    assert.ok(Math.abs(ball.radiusPx - photo.radius) / photo.radius < 0.12, `${photo.file} radius ${ball.radiusPx}`);
+    const area = (Math.PI * ball.radiusPx * ball.radiusPx) / (frame.width * frame.height);
+    assert.ok(area < 0.2, `${photo.file} area ${area}`);
+    const again = findBall(frame);
+    assert.deepEqual(again, ball, photo.file);
+    const held = findBall(frame, { cx: ball.cx, cy: ball.cy, radiusPx: ball.radiusPx });
+    assert.ok(held, photo.file);
+    assert.equal(held.confidence, 1, photo.file);
+    assert.ok(Math.abs(held.cx - ball.cx) < 0.02, `${photo.file} held cx ${held.cx}`);
+    assert.ok(Math.abs(held.cy - ball.cy) < 0.02, `${photo.file} held cy ${held.cy}`);
+    assert.ok(Math.abs(held.radiusPx - ball.radiusPx) / ball.radiusPx < 0.08, `${photo.file} held radius ${held.radiusPx}`);
+  }
 });
 
 test('a dark bar and a dark room are not a ball', () => {
@@ -124,6 +180,31 @@ test('jpeg frames decode back into pixels', () => {
   assert.equal(frame.timestampMs, 12);
   assert.equal(decodeJpegBase64('not-a-jpeg', 0), null);
 });
+
+function fixtureDir(): string {
+  return path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+}
+
+function cropFrame(
+  frame: { width: number; height: number; rgba: Uint8Array; timestampMs: number },
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+) {
+  const left = Math.max(0, Math.floor(frame.width * x0));
+  const top = Math.max(0, Math.floor(frame.height * y0));
+  const right = Math.min(frame.width, Math.ceil(frame.width * x1));
+  const bottom = Math.min(frame.height, Math.ceil(frame.height * y1));
+  const width = Math.max(1, right - left);
+  const height = Math.max(1, bottom - top);
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const src = ((top + y) * frame.width + left) * 4;
+    rgba.set(frame.rgba.subarray(src, src + width * 4), y * width * 4);
+  }
+  return { width, height, rgba, timestampMs: frame.timestampMs };
+}
 
 function paintBand(
   frame: { width: number; rgba: Uint8Array },
