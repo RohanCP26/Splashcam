@@ -117,14 +117,15 @@ function scoreBlob(
   frameWidth: number,
   hint: BallHint | null,
 ): { score: number; sighting: BallSighting } | null {
-  // A close ball can fill most of the training view. A mask that covers the whole frame is the background.
-  if (blob.area < 8 || blob.area > gridW * gridH * 0.72) return null;
+  // The Wilson ball in the reference photo fills about 0.73 of its box.
+  // Chair legs and floor specks in that photo are larger, ragged, or only a few pixels.
+  if (blob.area < 72 || blob.area > gridW * gridH * 0.72) return null;
   const boxW = blob.maxX - blob.minX + 1;
   const boxH = blob.maxY - blob.minY + 1;
   const aspect = boxW / boxH;
-  if (aspect < 0.62 || aspect > 1.62) return null;
+  if (aspect < 0.67 || aspect > 1.55) return null;
   const fill = blob.area / (boxW * boxH);
-  if (fill < 0.5) return null;
+  if (fill < 0.62) return null;
 
   const roundness = Math.min(boxW, boxH) / Math.max(boxW, boxH);
   const cx = (blob.sumX / blob.area + 0.5) / gridW;
@@ -135,7 +136,8 @@ function scoreBlob(
     if (distance < 0.22) score *= 1.35;
   }
 
-  const radiusPx = Math.sqrt(blob.area / Math.PI) * scale;
+  // Box size follows the outer seam. Area shrinks where the logo, a highlight, or a hand covers the ball.
+  const radiusPx = ((boxW + boxH) / 4) * scale;
   return {
     score,
     sighting: {
