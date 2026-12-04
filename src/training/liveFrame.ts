@@ -15,6 +15,7 @@ export interface LiveBall {
   cy: number;
   radiusPx: number;
   confidence: number;
+  distanceFeet: number;
 }
 
 export function nextCaptureDelay(elapsedMs: number, gapMs = CAPTURE_GAP_MS): number {
@@ -28,9 +29,10 @@ export function readLiveFrame(image: string, timestampMs: number, hint: BallHint
   height: number;
   ball: LiveBall | null;
   confidence: number | null;
+  distanceFeet: number | null;
 } {
   const decoded = decodeJpegBase64(image, timestampMs);
-  if (!decoded) return { decoded: null, width: 0, height: 0, ball: null, confidence: null };
+  if (!decoded) return { decoded: null, width: 0, height: 0, ball: null, confidence: null, distanceFeet: null };
   const sighting = findBall(decoded, hint);
   const ball = sighting
     ? {
@@ -38,6 +40,7 @@ export function readLiveFrame(image: string, timestampMs: number, hint: BallHint
         cy: sighting.cy,
         radiusPx: sighting.radiusPx,
         confidence: Math.round(sighting.confidence * 100) / 100,
+        distanceFeet: sighting.distanceFeet,
       }
     : null;
   return {
@@ -46,6 +49,7 @@ export function readLiveFrame(image: string, timestampMs: number, hint: BallHint
     height: decoded.height,
     ball,
     confidence: sighting ? sighting.confidence : null,
+    distanceFeet: sighting ? sighting.distanceFeet : null,
   };
 }
 
