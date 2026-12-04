@@ -14,11 +14,18 @@ export interface BallSighting {
 }
 
 const MAX_ANALYSIS_WIDTH = 360;
-const MAX_CHROMA = 48;
 
 /**
- * Finds a black or grey ball. Color is not used: the ball has to be darker than
- * the scene, nearly neutral, and round. Distance comes from how wide it appears.
+ * Wilson ball colors from the reference photo.
+ * Black panels center on RGB 38, 34, 30. The grey band centers on RGB 131, 128, 118.
+ * Both stay within chroma 22 and luma 185. The wood floor centers near chroma 40.
+ */
+const MAX_BALL_CHROMA = 26;
+const MAX_BALL_LUMA = 185;
+
+/**
+ * Finds the black-and-grey Wilson ball. A pixel matches when it is as neutral as
+ * those panels and no brighter than the grey band. Distance comes from how wide it appears.
  */
 export function findBall(frame: CameraFrame, hint: BallHint | null = null): BallSighting | null {
   if (frame.width < 8 || frame.height < 8 || frame.rgba.length < frame.width * frame.height * 4) return null;
@@ -27,28 +34,13 @@ export function findBall(frame: CameraFrame, hint: BallHint | null = null): Ball
   const scale = frame.width / gridW;
   const gridH = Math.max(1, Math.round(frame.height / scale));
   const count = gridW * gridH;
-  const luma = new Uint8Array(count);
-  const neutral = new Uint8Array(count);
-  const hist = new Uint32Array(256);
+  const mask = new Uint8Array(count);
 
   for (let gy = 0; gy < gridH; gy += 1) {
     for (let gx = 0; gx < gridW; gx += 1) {
       const sample = readPixel(frame, (gx + 0.5) * scale - 0.5, (gy + 0.5) * scale - 0.5);
-      const bucket = Math.max(0, Math.min(255, Math.round(sample.luma)));
-      const index = gy * gridW + gx;
-      luma[index] = bucket;
-      neutral[index] = sample.chroma <= MAX_CHROMA ? 1 : 0;
-      hist[bucket] += 1;
+      if (sample.chroma <= MAX_BALL_CHROMA && sample.luma <= MAX_BALL_LUMA) mask[gy * gridW + gx] = 1;
     }
-  }
-
-  const median = histogramMedian(hist, count);
-  const threshold = Math.min(145, median - 18);
-  if (threshold < 30) return null;
-
-  const mask = new Uint8Array(count);
-  for (let i = 0; i < count; i += 1) {
-    if (neutral[i] && luma[i] <= threshold) mask[i] = 1;
   }
 
   const seen = new Uint8Array(count);
@@ -125,7 +117,8 @@ function scoreBlob(
   frameWidth: number,
   hint: BallHint | null,
 ): { score: number; sighting: BallSighting } | null {
-  if (blob.area < 8 || blob.area > gridW * gridH * 0.42) return null;
+  // A close ball can fill most of the training view. A mask that covers the whole frame is the background.
+  if (blob.area < 8 || blob.area > gridW * gridH * 0.72) return null;
   const boxW = blob.maxX - blob.minX + 1;
   const boxH = blob.maxY - blob.minY + 1;
   const aspect = boxW / boxH;
@@ -166,16 +159,6 @@ function readPixel(frame: CameraFrame, px: number, py: number): { luma: number; 
     luma: 0.2126 * red + 0.7152 * green + 0.0722 * blue,
     chroma: Math.max(red, green, blue) - Math.min(red, green, blue),
   };
-}
-
-function histogramMedian(hist: Uint32Array, count: number): number {
-  const halfway = count / 2;
-  let seen = 0;
-  for (let bucket = 0; bucket < hist.length; bucket += 1) {
-    seen += hist[bucket] ?? 0;
-    if (seen >= halfway) return bucket;
-  }
-  return 255;
 }
 
 function round3(value: number): number {
