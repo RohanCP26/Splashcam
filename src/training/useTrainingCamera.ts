@@ -39,6 +39,8 @@ export function useTrainingCamera(cameraRef: RefObject<CameraHandle | null>, act
     let busy = false;
     let captureMisses = 0;
     let decodeMisses = 0;
+    let lastHint: { cx: number; cy: number; radiusPx: number } | null = null;
+    let hintMisses = 0;
 
     const arm = (delay: number) => {
       if (loopTimer) clearTimeout(loopTimer);
@@ -90,7 +92,14 @@ export function useTrainingCamera(cameraRef: RefObject<CameraHandle | null>, act
       if (decodeTimer) clearTimeout(decodeTimer);
       decodeTimer = setTimeout(() => {
         if (cancelled) return;
-        const reading = readLiveFrame(jpeg, 0);
+        const reading = readLiveFrame(jpeg, 0, lastHint);
+        if (reading.ball) {
+          lastHint = { cx: reading.ball.cx, cy: reading.ball.cy, radiusPx: reading.ball.radiusPx };
+          hintMisses = 0;
+        } else if (lastHint) {
+          hintMisses += 1;
+          if (hintMisses >= 3) lastHint = null;
+        }
         if (!reading.decoded) {
           decodeMisses += 1;
           if (decodeMisses >= 3) {

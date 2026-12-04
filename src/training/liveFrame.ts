@@ -1,3 +1,4 @@
+import type { BallHint } from '../vision/ballTracker';
 import type { CameraFrame } from '../vision/distance';
 import { findBall } from '../vision/ballTracker';
 import { decodeJpegBase64 } from '../vision/decodeFrame';
@@ -21,7 +22,7 @@ export function nextCaptureDelay(elapsedMs: number, gapMs = CAPTURE_GAP_MS): num
   return Math.max(0, gapMs - elapsedMs);
 }
 
-export function readLiveFrame(image: string, timestampMs: number): {
+export function readLiveFrame(image: string, timestampMs: number, hint: BallHint | null = null): {
   decoded: CameraFrame | null;
   width: number;
   height: number;
@@ -30,7 +31,7 @@ export function readLiveFrame(image: string, timestampMs: number): {
 } {
   const decoded = decodeJpegBase64(image, timestampMs);
   if (!decoded) return { decoded: null, width: 0, height: 0, ball: null, confidence: null };
-  const sighting = findBall(decoded);
+  const sighting = findBall(decoded, hint);
   const ball = sighting
     ? {
         cx: sighting.cx,
