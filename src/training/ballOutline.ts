@@ -68,6 +68,14 @@ export function coverFrame(frame: FrameSize, view: ViewSize): CoverBox | null {
   };
 }
 
+/** The green circle stays off, and the percentage stays at 0, once the ball covers this much of the frame. */
+export const MAX_SHOWN_BALL_AREA = 0.5;
+
+export interface TrainingMark {
+  outline: BallOutline | null;
+  percent: number;
+}
+
 /**
  * Maps a ball from the decoded frame onto the existing preview rectangle.
  * The camera already fills that rectangle and crops (cover), so the circle
@@ -88,4 +96,42 @@ export function ballOutlinePosition(
     cy: box.y + ball.cy * box.height,
     radius: ball.radiusPx * box.scale,
   };
+}
+
+/**
+ * Training readout. The percentage is above 0 only together with a green circle
+ * on the screen, and that circle is drawn only for an object smaller than half the frame.
+ */
+export function shownTrainingMark(
+  frame: FrameSize | null | undefined,
+  view: ViewSize | null | undefined,
+  ball: BallMark | null | undefined,
+  confidence: number | null | undefined,
+): TrainingMark {
+  const outline = ballOutlinePosition(frame, view, ball);
+  if (!frame || !view || !ball || !outline) return { outline: null, percent: 0 };
+  if (ballAreaFraction(frame, ball.radiusPx) >= MAX_SHOWN_BALL_AREA) return { outline: null, percent: 0 };
+  if (!circleMeetsScreen(outline, view)) return { outline: null, percent: 0 };
+  return { outline, percent: percentFromConfidence(confidence) };
+}
+
+function ballAreaFraction(frame: FrameSize, radiusPx: number): number {
+  const frameArea = frame.width * frame.height;
+  if (!(frameArea > 0) || !(radiusPx > 0)) return 1;
+  return (Math.PI * radiusPx * radiusPx) / frameArea;
+}
+
+function circleMeetsScreen(outline: BallOutline, view: ViewSize): boolean {
+  if (!(view.width > 0) || !(view.height > 0) || !(outline.radius > 0)) return false;
+  return (
+    outline.cx + outline.radius > 0 &&
+    outline.cy + outline.radius > 0 &&
+    outline.cx - outline.radius < view.width &&
+    outline.cy - outline.radius < view.height
+  );
+}
+
+function percentFromConfidence(confidence: number | null | undefined): number {
+  if (confidence == null || !Number.isFinite(confidence) || confidence <= 0) return 0;
+  return Math.round(Math.min(1, confidence) * 100);
 }

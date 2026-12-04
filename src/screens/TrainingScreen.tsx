@@ -5,7 +5,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { CameraStage, type CameraHandle } from '../components/CameraStage';
 import { useApp } from '../state/AppContext';
 import { colors } from '../theme';
-import { ballOutlinePosition, type ViewSize } from '../training/ballOutline';
+import { shownTrainingMark, type ViewSize } from '../training/ballOutline';
 import { formatEstimatedDistance } from '../training/distanceReadout';
 import { useTrainingCamera } from '../training/useTrainingCamera';
 
@@ -17,13 +17,9 @@ export function TrainingScreen() {
   const [view, setView] = useState<ViewSize>({ width: 0, height: 0 });
   const frame = sighting.cameraMissing ? null : sighting.frame;
   const ball = sighting.cameraMissing ? null : sighting.ball;
-  const outline = ballOutlinePosition(frame, view, ball);
-  const confidence = sighting.cameraMissing
-    ? 'No camera'
-    : sighting.confidence == null
-      ? 'No ball'
-      : `${Math.round(sighting.confidence * 100)}%`;
-  const distance = formatEstimatedDistance(sighting.cameraMissing || !ball ? null : sighting.distanceFeet);
+  const mark = shownTrainingMark(frame, view, ball, sighting.confidence);
+  const confidence = sighting.cameraMissing ? 'No camera' : `${mark.percent}%`;
+  const distance = formatEstimatedDistance(sighting.cameraMissing || !mark.outline ? null : sighting.distanceFeet);
 
   return (
     <View
@@ -34,13 +30,13 @@ export function TrainingScreen() {
       }}
     >
       <CameraStage ref={cameraRef} active stills mirror showStatus={false} />
-      {outline && view.width > 0 ? (
+      {mark.outline && view.width > 0 ? (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <Svg width={view.width} height={view.height}>
             <Circle
-              cx={outline.cx}
-              cy={outline.cy}
-              r={outline.radius}
+              cx={mark.outline.cx}
+              cy={mark.outline.cy}
+              r={mark.outline.radius}
               stroke={colors.make}
               strokeWidth={3}
               fill="none"
@@ -67,7 +63,7 @@ export function TrainingScreen() {
         <Text style={styles.hint}>
           {sighting.cameraMissing
             ? 'This phone has no front camera, so the outline stays off.'
-            : 'Training mode draws a green outline around the black and grey ball on this camera, with the detection confidence and estimated distance.'}
+            : 'The percentage stays at 0 until a green circle is on screen around an object smaller than half the frame, and the estimated distance shows with that circle.'}
         </Text>
       </View>
     </View>
